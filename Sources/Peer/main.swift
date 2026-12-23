@@ -24,6 +24,7 @@ final class Target: NSObject, NSApplicationDelegate {
             window = DemoWindow(peer: true, emit: local.handle)
             local.metrics = window.panel.metrics
             window.frameDriver = local
+            window.trackpad = Trackpad()
             local.currentExtent = { [weak window] in
                 guard let f = window?.frame else { return Jelly.size }
                 return Point(Double(f.width), Double(f.height))

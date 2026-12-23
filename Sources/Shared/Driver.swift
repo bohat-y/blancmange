@@ -86,6 +86,10 @@ final class Driver {
     // Tilt, in mesh space. While it is not zero a resting window keeps a mesh so
     // its content can pour downhill between drags.
     var gravity = Point.zero
+    // Trackpad fingers and hard presses on this window.
+    var touch = Touch()
+    // Something keeps bending the window even when nobody drags it.
+    private var restless: Bool { gravity != .zero || !touch.isEmpty }
     private var submittedMesh: [Vertex] = []
     // Only the owner may move a window, so only it can move and warp together.
     private var ownsWindow: Bool { expectedPID == getpid() }
@@ -150,12 +154,12 @@ final class Driver {
             guard number > 0, pid > 0, pid == expectedPID, owner == nil || owner == pid else {
                 disconnected()
                 report("Refusing warp: \(detail)")
-                update("Window ID mismatch  /  Check Terminal")
+                update("Window ID mismatch. Check Terminal")
                 return
             }
             if id != number {
                 if id != nil { disconnected() }
-                update("Ready  /  Drag anywhere or press H")
+                update("Ready. Drag anywhere or press H")
                 showMesh()
             }
             id = number
@@ -171,7 +175,7 @@ final class Driver {
             guard status == 0 else {
                 reset()
                 passed = false
-                update("Owner warp failed  /  SkyLight \(status)")
+                update("Owner warp failed. SkyLight \(status)")
                 return
             }
             if frames > 1 && peak > 0.1 { motionSubmitted = true }
@@ -180,7 +184,7 @@ final class Driver {
             report("owner \(applying ? "apply" : "clear") status=\(status) \(rights)")
             guard status == 0 else {
                 ownerOrigin = nil
-                update("Owner test failed  /  Check Terminal")
+                update("Owner test failed. Check Terminal")
                 return
             }
             if applying && !ownerApplied {
@@ -189,7 +193,7 @@ final class Driver {
                     guard driver.ownerOrigin != nil else { return }
                     driver.ownerEdges = EdgeResponse(driver.hits(origin))
                     driver.report("owner edges=\(driver.ownerEdges.rawValue)")
-                    driver.update("Probe  /  Owner edges: \(driver.ownerEdges.rawValue)")
+                    driver.update("Probe. Owner edges: \(driver.ownerEdges.rawValue)")
                 }
             } else if !applying && ownerApplied {
                 ownerOrigin = nil
@@ -197,7 +201,7 @@ final class Driver {
                     let restored = EdgeResponse(driver.hits(origin)) == .unchanged
                     driver.comparisonComplete = restored && driver.ownerEdges != .inconclusive
                     driver.report("after owner clear normal=\(restored)")
-                    driver.update(restored ? "Owner test  /  Hit area normal" : "Owner restoration unconfirmed")
+                    driver.update(restored ? "Owner test. Hit area normal" : "Owner restoration unconfirmed")
                 }
             }
         case .toggleDebug:
@@ -223,7 +227,7 @@ final class Driver {
             passed = false
             goal = origin
             time = ProcessInfo.processInfo.systemUptime
-            update("Dragging  /  5 × 5 mesh")
+            update("Dragging. 5 × 5 mesh")
             showMesh()
             report("press at \(grab.x), \(grab.y)")
         case let .move(origin, movedAt):
@@ -238,7 +242,7 @@ final class Driver {
             update("Settling…")
             showMesh()
         case .cancel:
-            if reset() { update("Reset  /  Drag anywhere to pull the mesh") }
+            if reset() { update("Reset. Drag anywhere to pull the mesh") }
         case let .probe(origin):
             guard reset() else { return }
             controllerEdges = .inconclusive
@@ -251,14 +255,14 @@ final class Driver {
             baseline = hits(origin) == [true, true, false]
             report("baseline normal=\(baseline)")
             guard submit(model.testVertices, id, origin: origin) else { return }
-            update("Probe sent  /  Look for a 64 pt shift right")
+            update("Probe sent. Look for a 64 pt shift right")
             later(0.25) { driver in
                 let h = driver.hits(origin)
                 driver.controllerEdges = EdgeResponse(h)
                 driver.report("\(driver.cooperative ? "owner" : "controller") edges=\(driver.controllerEdges.rawValue)")
                 let result = driver.controllerEdges == .shifted ? "Edges shifted" : "Edge shift unconfirmed"
                 let hint = driver.automated ? "Watch the ring" : "Click the ring"
-                driver.update("Probe  /  \(result)  /  \(hint)")
+                driver.update("Probe. \(result). \(hint)")
             }
             later(automated ? 2 : 12) { $0.finishProbe(click: nil) }
         case let .click(local, global):
@@ -269,10 +273,10 @@ final class Driver {
             let distance = min(hypot(screen.x, screen.y), hypot(screen.x - Jelly.testShift, screen.y))
             if distance > 18 {
                 report("Click outside both ring positions. Keeping probe active.")
-                update("Probe  /  Click inside the ring or press Esc")
+                update("Probe. Click inside the ring or press Esc")
                 return
             }
-            let result = String(format: "Click Δ local %.0f, %.0f   /   screen %.0f, %.0f",
+            let result = String(format: "Click Δ local %.0f, %.0f, screen %.0f, %.0f",
                                 d.x, d.y, screen.x, screen.y)
             finishProbe(click: result)
         }
@@ -296,7 +300,7 @@ final class Driver {
             time = now - Jelly.dt
         }
         if passive, let frame { goal = frame.origin }
-        if gravity != .zero, mesh == nil, probe == nil, let o = liveOrigin {
+        if restless, mesh == nil, probe == nil, let o = liveOrigin {
             generation += 1
             passive = true
             mesh = Jelly(origin: o, extent: liveExtent)
@@ -311,8 +315,8 @@ final class Driver {
         }
         if touching != (contact != nil) {
             touching = contact != nil
-            let motion = model.pin == nil ? "Settling…" : "Dragging  /  5 × 5 mesh"
-            update(touching ? "Contact  /  Compressing" : motion)
+            let motion = model.pin == nil ? "Settling…" : "Dragging. 5 × 5 mesh"
+            update(touching ? "Contact. Compressing" : motion)
         }
         let steps: Int
         let stepScale: Double
@@ -332,22 +336,22 @@ final class Driver {
         let start = model.origin
         for n in 1...steps {
             model.step(to: start + (goal - start) * (Double(n) / Double(steps)),
-                       contact: contact, gravity: gravity, stepScale: stepScale)
+                       contact: contact, gravity: gravity, touch: touch, stepScale: stepScale)
         }
         mesh = model
-        if model.settled && contact == nil && gravity == .zero {
+        if model.settled && contact == nil && !restless {
             let origin = goal
             let wasPassive = passive
             guard reset() else { return }
             if wasPassive {
-                update("Ready  /  Drag anywhere or press H")
+                update("Ready. Drag anywhere or press H")
                 return
             }
-            update("Released  /  Checking hit area…")
+            update("Released. Checking hit area…")
             later(0.15) { driver in
                 driver.releaseChecked = driver.hits(origin) == [true, true, false]
                 driver.report("release normal=\(driver.releaseChecked)")
-                driver.update(driver.releaseChecked ? "Released  /  Hit area normal" : "Release hit area unconfirmed")
+                driver.update(driver.releaseChecked ? "Released. Hit area normal" : "Release hit area unconfirmed")
             }
         } else {
             let vertices = model.vertices
@@ -388,7 +392,7 @@ final class Driver {
         dirty = true
         guard code == 0 else {
             reset()
-            update("Warp failed  /  SkyLight \(code)")
+            update("Warp failed. SkyLight \(code)")
             return false
         }
         showMesh(vertices)
@@ -424,7 +428,7 @@ final class Driver {
         let code = sky.clear(id)
         report("clear=\(code)")
         dirty = code != 0
-        if dirty { update("Clear failed  /  SkyLight \(code)") }
+        if dirty { update("Clear failed. SkyLight \(code)") }
         return !dirty
     }
 
@@ -469,13 +473,13 @@ final class Driver {
                 && (!driver.cooperative || driver.motionSubmitted)
             driver.report("after clear normal=\(restored)")
             let result = followed ? "Edges followed warp" : "Edge shift unconfirmed"
-            driver.update(restored ? click ?? "\(result)  /  Normal after clear" : "Restoration unconfirmed")
+            driver.update(restored ? click ?? "\(result). Normal after clear" : "Restoration unconfirmed")
             guard driver.ownerControl, driver.baseline, restored, driver.releaseChecked,
                   driver.controllerEdges != .inconclusive else { return }
             driver.later(0.6) { driver in
                 guard EdgeResponse(driver.hits(origin)) == .unchanged else { return }
                 driver.ownerOrigin = origin
-                driver.update("Probe  /  Owner applying the same 64 pt shift")
+                driver.update("Probe. Owner applying the same 64 pt shift")
                 driver.sendFeedback(.replay(origin: origin))
             }
         }

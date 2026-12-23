@@ -55,6 +55,7 @@ final class Lab: NSObject, NSApplicationDelegate {
 
         if mode == .independent {
             window.frameDriver = local
+            window.trackpad = Trackpad()
             local.currentExtent = { [weak window] in
                 guard let f = window?.frame else { return Jelly.size }
                 return Point(Double(f.width), Double(f.height))

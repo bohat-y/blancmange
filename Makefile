@@ -14,13 +14,13 @@ build: .build/signed
 	mkdir -p .build
 	xcrun -sdk macosx metal -fmodules-cache-path="$(CLANG_MODULE_CACHE_PATH)" -c $< -o $@
 
-.build/Ribbon.metallib: .build/Ribbon.air .build/Burn.air
+.build/Shaders.metallib: .build/Cloth.air .build/Burn.air
 	xcrun -sdk macosx metallib $^ -o $@
 
-.build/signed: $(COMMON) $(MAIN) $(TARGET) Makefile Info.plist.in .build/Ribbon.metallib
+.build/signed: $(COMMON) $(MAIN) $(TARGET) Makefile Info.plist.in .build/Shaders.metallib
 	mkdir -p $(LAB)/Contents/{MacOS,Resources} $(PEER)/Contents/{MacOS,Resources}
-	cp .build/Ribbon.metallib $(LAB)/Contents/Resources/
-	cp .build/Ribbon.metallib $(PEER)/Contents/Resources/
+	cp .build/Shaders.metallib $(LAB)/Contents/Resources/
+	cp .build/Shaders.metallib $(PEER)/Contents/Resources/
 	sed 's/APP_NAME/JellyLab/g' Info.plist.in > $(LAB)/Contents/Info.plist
 	sed 's/APP_NAME/JellyTarget/g' Info.plist.in > $(PEER)/Contents/Info.plist
 	swiftc -O $(COMMON) Sources/Lab/SkyLight.swift $(TARGET) -o $(PEER)/Contents/MacOS/JellyTarget
@@ -81,7 +81,7 @@ compare investigate: build
 test: .build/tests
 	.build/tests
 
-.build/tests: $(COMMON) Sources/Lab/SkyLight.swift $(filter-out Sources/Peer/main.swift,$(TARGET)) Sources/Finder/PreviewLayout.swift Sources/Finder/CaptureOutput.swift Tests/Contacts.swift Tests/Shape.swift Tests/main.swift Makefile
+.build/tests: $(COMMON) Sources/Lab/SkyLight.swift $(filter-out Sources/Peer/main.swift,$(TARGET)) Sources/Finder/PreviewLayout.swift Sources/Finder/CaptureOutput.swift Tests/Contacts.swift Tests/Shape.swift Tests/Fingers.swift Tests/main.swift Makefile
 	mkdir -p .build
 	swiftc $(filter %.swift,$^) -o $@
 

@@ -88,6 +88,12 @@ final class DemoWindow: NSWindow {
     private var held: Point?
     var topLeft: Point { held ?? Point(frame.minX, primaryTop - frame.maxY) }
     private var contentTurn = 0
+    private var fingers = FingerTracker()
+    private var detents = Detents()
+    // Raw touches, which reach this window even while the other app is active.
+    // Without them AppKit's own touches still work in the active window.
+    var trackpad: Trackpad?
+    private var landed = Point.zero
     func pose(dragging: Bool) -> WindowPose {
         WindowPose(origin: topLeft, dragging: dragging,
                    visible: burnStart == nil && isVisible && !isMiniaturized && !NSApp.isHidden && isOnActiveSpace,
@@ -134,6 +140,9 @@ final class DemoWindow: NSWindow {
             contentView = panel
         }
         fputs("[\(title)] renderer=\(waves == nil ? "AppKit" : "Metal")\n", stderr)
+        panel.onTouches = { [weak self] in
+            if let self, trackpad == nil { touch($0, on: $1) }
+        }
         makeKeyAndOrderFront(nil)
         let clock = panel.displayLink(target: self, selector: #selector(refresh(_:)))
         clock.add(to: .main, forMode: .common)
@@ -175,6 +184,7 @@ final class DemoWindow: NSWindow {
                              g.x, g.y, pull.x, pull.y), stderr)
             }
         }
+        if let trackpad { follow(trackpad.touching.fingers, on: trackpad.touching.size) }
         frameDriver?.refresh(now: clock.targetTimestamp, elapsed: elapsed)
         // Only now, with the last move and its mesh on their way.
         if grab == nil { settleFrame() }
@@ -258,6 +268,13 @@ final class DemoWindow: NSWindow {
             }
         case .leftMouseUp:
             end(snap: true)
+        case .pressure:
+            // Press harder during a drag to push a dent into the window. Past the
+            // deep click the pressure starts again from zero.
+            guard let grab, let frameDriver else { return }
+            let force = Double(event.pressure)
+            let depth = event.stage >= 2 ? 0.25 + 0.75 * force : event.stage == 1 ? 0.25 * force : 0
+            frameDriver.touch.dent = depth > 0.02 ? (grab, depth) : nil
         case .keyDown:
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "q", "w": NSApp.terminate(nil)
@@ -266,15 +283,52 @@ final class DemoWindow: NSWindow {
             case "h" where grab == nil && !probing && !event.isARepeat:
                 demo = nil
                 probe()
-            case "\u{1b}": demo = nil; pendingDrag = nil; grab = nil; followsPointer = false; emit(.cancel)
+            case "\u{1b}": letGo(); demo = nil; pendingDrag = nil; grab = nil; followsPointer = false; emit(.cancel)
             default: break
             }
         default: super.sendEvent(event)
         }
     }
 
+    // Two fingers pinch, stretch and twist the window around the pointer.
+    func touch(_ pad: [Int: Point], on size: Point) {
+        // A finger that drags the window also lands here. Leave its dent alone.
+        guard let frameDriver, grab == nil else { return }
+        guard demo == nil, snapAnim == nil, burnStart == nil, !probing else { return letGo() }
+        frameDriver.touch.fingers = fingers.update(pad, size: size, extent: Point(frame.width, frame.height),
+                                                   pointer: pointerInContent)
+        if let click = detents.update(frameDriver.touch) {
+            NSHapticFeedbackManager.defaultPerformer.perform(click == .limit ? .levelChange : .alignment,
+                                                             performanceTime: .now)
+        }
+    }
+
+    // Raw touches come without a window. They are for this one if it is under the
+    // pointer when two fingers take hold.
+    func follow(_ pad: [Int: Point], on size: Point) {
+        if frameDriver?.touch.fingers.isEmpty ?? true {
+            // While the pointer moves, one finger is steering and the other is a
+            // resting thumb.
+            let at = mouse, steering = hypot(at.x - landed.x, at.y - landed.y) > 2
+            guard pad.count == 2, !steering,
+                  NSWindow.windowNumber(at: pointerLocation(), belowWindowWithWindowNumber: 0) == windowNumber else {
+                fingers = FingerTracker()
+                landed = at
+                return
+            }
+        }
+        touch(pad, on: size)
+    }
+
+    private func letGo() {
+        fingers = FingerTracker()
+        detents = Detents()
+        frameDriver?.touch = Touch()
+    }
+
     private func begin(at local: Point) {
         guard announce() else { return }
+        letGo()
         grab = local
         emit(.press(topLeft, local))
     }
@@ -327,6 +381,7 @@ final class DemoWindow: NSWindow {
 
     private func end(snap: Bool = false) {
         guard grab != nil else { return }
+        letGo()
         flushDrag()
         // AppKit keeps windows on whole points. Take that last fraction as part of
         // the drag, so the springs absorb it.
@@ -383,6 +438,7 @@ final class DemoWindow: NSWindow {
         // The relay and external experiments use meshes of a fixed size.
         guard frameDriver != nil, snapAnim == nil else { return }
         settleFrame()
+        letGo()
         let now = ProcessInfo.processInfo.systemUptime
         if let prev = preMaxFrame {
             preMaxFrame = nil
@@ -405,6 +461,7 @@ final class DemoWindow: NSWindow {
         guard burnStart == nil else { return }
         end()
         settleFrame()
+        letGo()
         snapAnim = nil
         // Snapshot the chrome so the controls burn with the window, then hide the
         // live panel (the burn shader composites the snapshot over the wave).
@@ -439,6 +496,7 @@ final class DemoWindow: NSWindow {
 
     override func resignKey() {
         super.resignKey()
+        letGo()
         if demo == nil { end() }
     }
 

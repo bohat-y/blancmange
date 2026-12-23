@@ -1,7 +1,7 @@
 import Foundation
 
 // Where a point of the flat window is drawn, from the mesh the app submits.
-private func shown(_ mesh: [Vertex], _ p: Point) -> Point {
+func shown(_ mesh: [Vertex], _ p: Point) -> Point {
     let n = mesh.count == 25 ? 5 : WarpGrid.side
     func cell(_ at: (Int) -> Float, _ v: Double) -> (Int, Double) {
         var i = 0
@@ -15,7 +15,7 @@ private func shown(_ mesh: [Vertex], _ p: Point) -> Point {
     return top + (bottom - top) * v
 }
 
-private func distance(_ a: Point, _ b: Point) -> Double { hypot(a.x - b.x, a.y - b.y) }
+func distance(_ a: Point, _ b: Point) -> Double { hypot(a.x - b.x, a.y - b.y) }
 
 func testRegrab() {
     // Flick, let go, then catch the window mid-wobble at another spot.

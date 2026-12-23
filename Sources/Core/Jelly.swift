@@ -51,6 +51,10 @@ struct Jelly {
     // feels. Neighbors pull on each other and ripples cross the window.
     private var slosh = Array(repeating: Point.zero, count: side * side)
     private var sloshVelocity = Array(repeating: Point.zero, count: side * side)
+    // Trackpad fingers and hard presses. They sit on top of a drag, so a dent can
+    // form right at the pin.
+    private var squeeze = Array(repeating: Point.zero, count: side * side)
+    private var squeezeVelocity = Array(repeating: Point.zero, count: side * side)
 
     init(origin: Point, grab: Point? = nil, extent: Point = Jelly.size) {
         self.origin = origin
@@ -98,7 +102,7 @@ struct Jelly {
             compressionVelocity[i] *= freedom[i]
             slosh[i] *= freedom[i]
             sloshVelocity[i] *= freedom[i]
-            current[i] = visible[i] - compression[i] - slosh[i]
+            current[i] = visible[i] - compression[i] - slosh[i] - squeeze[i]
             freedom[i] = 1
             targetFreedom[i] = 1
         }
@@ -117,18 +121,20 @@ struct Jelly {
         let fineX = (0..<fine).map { Double(shown[$0].x) }, fineY = (0..<fine).map { Double(shown[$0 * fine].y) }
         let xs = (0..<side).map { rest[$0].x }, ys = (0..<side).map { rest[$0 * side].y }
         let weight = freedom
-        func carry(_ field: [Point]) -> [Point] {
-            let visible = field.indices.map { field[$0] * weight[$0] }
+        func carry(_ field: [Point], weighted: Bool = true) -> [Point] {
+            let visible = weighted ? field.indices.map { field[$0] * weight[$0] } : field
             return grid.map { Self.sample(visible, xs, ys, at: $0) }
         }
         let speed = carry(velocity)
         let press = carry(compression), pressSpeed = carry(compressionVelocity)
         let pour = carry(slosh), pourSpeed = carry(sloshVelocity)
+        let touch = carry(squeeze, weighted: false), touchSpeed = carry(squeezeVelocity, weighted: false)
         velocity = speed
+        squeeze = touch; squeezeVelocity = touchSpeed
         compression = press; compressionVelocity = pressSpeed
         slosh = pour; sloshVelocity = pourSpeed
         for i in grid.indices {
-            current[i] = Self.sample(shape, fineX, fineY, at: grid[i]) + shift - compression[i] - slosh[i]
+            current[i] = Self.sample(shape, fineX, fineY, at: grid[i]) + shift - compression[i] - slosh[i] - squeeze[i]
         }
         rest = grid
         pin = index
@@ -142,6 +148,7 @@ struct Jelly {
             current[index] = .zero; velocity[index] = .zero
             compression[index] = .zero; compressionVelocity[index] = .zero
             slosh[index] = .zero; sloshVelocity[index] = .zero
+            squeeze[index] = .zero; squeezeVelocity[index] = .zero
         }
     }
 
@@ -210,10 +217,25 @@ struct Jelly {
         return (fall + spread) * (reach * hypot(down.x, down.y) / (abs(down.x) + abs(down.y)))
     }
 
+    // Accelerations of one set of springs toward `level`. Neighbors share what is
+    // left over, so a ripple crosses the window and fades into the shape.
+    private static func pull(_ at: [Point], _ speed: [Point], to level: [Point], spring: [Double],
+                             coupling: Double, viscosity: Double) -> [Point] {
+        var result = at.indices.map { (level[$0] - at[$0]) * spring[$0] }
+        for (i, j) in links {
+            let apart: Point = (at[j] - level[j]) - (at[i] - level[i])
+            let share: Point = apart * coupling + (speed[j] - speed[i]) * viscosity
+            result[i] += share
+            result[j] -= share
+        }
+        return result
+    }
+
     // Local displacements and world velocities. A move of the rigid frame
     // shifts displacement without imparting an instantaneous velocity.
     // `gravity` is the tilt in mesh space (+x right, +y down the screen).
-    mutating func step(to next: Point, contact: Contact? = nil, gravity: Point = .zero, stepScale h: Double = 1) {
+    mutating func step(to next: Point, contact: Contact? = nil, gravity: Point = .zero,
+                       touch: Touch = Touch(), stepScale h: Double = 1) {
         let delta = next - origin
         origin = next
         let drag = pow(0.88, h)
@@ -237,20 +259,20 @@ struct Jelly {
             acceleration[i] += elastic + viscous
             acceleration[j] -= elastic + viscous
         }
-        // Ripples are measured from the slumped shape, so they fade into it.
-        let level = rest.map { slump($0, gravity) }
-        var ripple: [Point] = rest.indices.map { i in
-            // The gripped corners answer first and the loose middle follows.
-            let q = rest[i] * 2 / extent - Point(1, 1)
-            let stiffness: Double = 0.0062 * (1 + 0.7 * (q.x * q.x + q.y * q.y))
-            return (level[i] - slosh[i]) * stiffness
+        // The gripped corners answer a tilt first and the loose middle follows.
+        let edge: [Double] = rest.map { p in
+            let q = p * 2 / extent - Point(1, 1)
+            return q.x * q.x + q.y * q.y
         }
-        for (i, j) in Self.links {
-            let apart: Point = (slosh[j] - level[j]) - (slosh[i] - level[i])
-            let pull: Point = apart * 0.016 + (sloshVelocity[j] - sloshVelocity[i]) * 0.012
-            ripple[i] += pull
-            ripple[j] -= pull
-        }
+        let ripple = Self.pull(slosh, sloshVelocity, to: rest.map { slump($0, gravity) },
+                               spring: edge.map { 0.0062 * (1 + 0.7 * $0) }, coupling: 0.016, viscosity: 0.012)
+        // Fingers lead the middle firmly, about 6 Hz, and the corners whip after it.
+        // Once they let go the springs are loose, about 2 Hz, and the shape rings out.
+        let held = !touch.isEmpty
+        let squeezeDrag = pow(held ? 0.70 : 0.955, h)
+        let grip = Self.pull(squeeze, squeezeVelocity, to: touch.shape(rest, extent: extent),
+                             spring: edge.map { held ? 0.09 / (1 + $0) : 0.0125 * (1 + 0.3 * $0) },
+                             coupling: held ? 0 : 0.02, viscosity: 0.012)
         for i in rest.indices where i != pin {
             freedom[i] += (targetFreedom[i] - freedom[i]) * ease
             velocity[i] = velocity[i] * drag + acceleration[i] * h
@@ -275,6 +297,8 @@ struct Jelly {
             // About 1.5 Hz and lightly damped, so a tilt laps back and forth.
             sloshVelocity[i] = sloshVelocity[i] * sloshDrag + ripple[i] * h
             slosh[i] += sloshVelocity[i] * h
+            squeezeVelocity[i] = squeezeVelocity[i] * squeezeDrag + grip[i] * h
+            squeeze[i] += squeezeVelocity[i] * h
         }
     }
 
@@ -284,12 +308,12 @@ struct Jelly {
                 abs(d.x) + abs(d.y) < 0.15 && abs(v.x) + abs(v.y) < 0.02
             }
             return still(current[i], velocity[i]) && still(compression[i], compressionVelocity[i])
-                && still(slosh[i], sloshVelocity[i])
+                && still(slosh[i], sloshVelocity[i]) && still(squeeze[i], squeezeVelocity[i])
         }
     }
 
     private var offsets: [Point] {
-        var offsets = rest.indices.map { (current[$0] + compression[$0] + slosh[$0]) * freedom[$0] }
+        var offsets = rest.indices.map { (current[$0] + compression[$0] + slosh[$0]) * freedom[$0] + squeeze[$0] }
         // A very narrow cell next to the grab used to scale down the entire
         // deformation. Relax strain locally first, preserving the pin.
         for _ in 0..<4 {
