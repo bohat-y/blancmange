@@ -1,0 +1,11 @@
+.build/
+.DS_Store
+.playwright-mcp/
+# large media / screenshots — not essential code
+*.mov
+*.mp4
+*.gif
+*.png
+*.jpg
+*.jpeg
+delete-this/
