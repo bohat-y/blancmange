@@ -14,7 +14,7 @@ final class FinderDemo: NSObject, NSApplicationDelegate, SCContentSharingPickerO
         var config = SCContentSharingPickerConfiguration()
         config.allowedPickerModes = [.singleWindow]
         config.allowsChangingSelectedContent = false
-        config.excludedBundleIDs = [Bundle.main.bundleIdentifier ?? "local.swifters.JellyFinder"]
+        config.excludedBundleIDs = [Bundle.main.bundleIdentifier ?? "local.swifters.BlancmangeFinder"]
         picker.defaultConfiguration = config
         picker.add(self)
         picker.isActive = true
@@ -72,7 +72,7 @@ final class FinderDemo: NSObject, NSApplicationDelegate, SCContentSharingPickerO
         let sink = CaptureOutput { [weak self] frame, time in self?.preview?.display(frame, timestamp: time) }
         do {
             try source.addStreamOutput(sink, type: .screen,
-                                       sampleHandlerQueue: DispatchQueue(label: "JellyFinder.video", qos: .userInteractive))
+                                       sampleHandlerQueue: DispatchQueue(label: "BlancmangeFinder.video", qos: .userInteractive))
         } catch { fail(error.localizedDescription); return }
         capture = source
         output = sink

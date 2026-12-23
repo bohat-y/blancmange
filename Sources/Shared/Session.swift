@@ -116,7 +116,7 @@ final class DemoWindow: NSWindow {
         panel = Panel(frame: NSRect(origin: .zero, size: size))
         panel.peer = peer
         super.init(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
-        title = peer ? "Jelly Target" : "Jelly Lab"
+        title = peer ? "Blancmange White" : "Blancmange"
         isReleasedWhenClosed = false
         isOpaque = false
         backgroundColor = .clear
@@ -227,7 +227,7 @@ final class DemoWindow: NSWindow {
             probing = text.hasPrefix("Probe")
         case .debug(let frame):
             panel.debugMesh = frame
-        case .replay, .warp: break // Routed by Jelly Target before display.
+        case .replay, .warp: break // Routed by Blancmange White before display.
         }
     }
 

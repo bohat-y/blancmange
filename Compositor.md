@@ -1,6 +1,6 @@
 # Compositor findings
 
-## Why both submission paths can leave Jelly Target flat
+## Why both submission paths can leave Blancmange White flat
 
 On macOS 15.8.3 (24H241, Apple silicon), the direct and transaction handlers both ask about the presenter right before calling the same mesh implementation. The installed SkyLight framework identifies this right as `kCGSWindowRightPresenter`. Switching between the two APIs changes how the mesh travels to the compositor. The tested application connections showed the same behavior on both paths.
 
@@ -27,7 +27,7 @@ The shared helper has a conditional screen capture check, but the **warp caller 
 
 The field discussed in the independent analysis is window sharing state. `WSGetSharedWindowState` reads it and `WSWindowInternalSetSharedState` writes it. The installed Core Graphics header names value 2 `kCGWindowSharingReadWrite`. This is a sharing mode, not a class of application window. The conditional check in this helper does not establish a reason to grant Screen Recording for the warp test.
 
-The framework also exports private window-right grant functions. Their presence alone does not establish a supported delegation contract or its availability to ordinary apps. Jelly Lab neither requests nor transfers these rights.
+The framework also exports private window-right grant functions. Their presence alone does not establish a supported delegation contract or its availability to ordinary apps. Blancmange neither requests nor transfers these rights.
 
 ## How to interpret the experiment
 
@@ -46,7 +46,7 @@ The log reports the three returned masks from `SLSConnectionGetHeldWindowRights`
 
 The desktop `make investigate` run on macOS 15.8.3 returned `controller=unchanged owner=shifted restored=true` for both APIs. For the same white window, the controller had no presenter bit in either connection mask. The owner had it in the additional mask. This supports a connection-dependent effect. The owner calibration deliberately held a single deformation for two seconds.
 
-The cooperative experiment (`make relay` and `make probe`) extends the owner result to continuous motion. Jelly Lab sends a stream of window-relative meshes to the cooperating Jelly Target process. Jelly Target gets the destination window ID only from its own AppKit window. It adds the latest window origin to the destinations so an intervening drag event does not pull the pin back to an old cursor position. The original comparison and investigation runs keep this stream disabled.
+The cooperative experiment (`make relay` and `make probe`) extends the owner result to continuous motion. Blancmange sends a stream of window-relative meshes to the cooperating Blancmange White process. Blancmange White gets the destination window ID only from its own AppKit window. It adds the latest window origin to the destinations so an intervening drag event does not pull the pin back to an old cursor position. The original comparison and investigation runs keep this stream disabled.
 
 The original desktop demo reported 60 redraws per second for both windows. Weighting each interval by its sampled move count gives approximately 3.6 ms from move to submission for black (41 moves) and 5.8 ms for white (43 moves). These timings exclude display presentation. The default interactive modes now run identical local drivers inside each owner, removing both pipe trips from white's drag path. Compare `make demo` with `make relay` to measure the difference on a desktop.
 
@@ -56,7 +56,7 @@ No window permissions are granted or transferred. This approach requires the oth
 
 ## What this means for an effects engine
 
-The existing solver and native warp are useful for surfaces Jelly Lab owns. For other applications, [macompiz's system-wide wobble notes](https://github.com/meneerkrabs/macompiz#system-wide-wobble-no-sip--experimental) describe a live window capture animated in a separate overlay. [Kinetiq's setup](https://github.com/Invernomut0/Kinetiq#readme) also calls out window capture and Accessibility for window movement. Neither is evidence that an ordinary controller can warp a different app's live surface through these two calls.
+The existing solver and native warp are useful for surfaces Blancmange owns. For other applications, [macompiz's system-wide wobble notes](https://github.com/meneerkrabs/macompiz#system-wide-wobble-no-sip--experimental) describe a live window capture animated in a separate overlay. [Kinetiq's setup](https://github.com/Invernomut0/Kinetiq#readme) also calls out window capture and Accessibility for window movement. Neither is evidence that an ordinary controller can warp a different app's live surface through these two calls.
 
 ## Moving and warping together
 
@@ -74,7 +74,7 @@ The compositor draws each mesh cell separately. Neighboring cells only line up w
 
 ## Can Finder and Safari participate?
 
-With SIP enabled on 15.8.3, I found no interface in the installed scripting dictionaries or documented extension APIs that lets Jelly Lab supply a mesh to either app or ask it to delegate presentation. These were read-only interface checks. The measured warp and hit tests above used Jelly Target, not Finder or Safari.
+With SIP enabled on 15.8.3, I found no interface in the installed scripting dictionaries or documented extension APIs that lets Blancmange supply a mesh to either app or ask it to delegate presentation. These were read-only interface checks. The measured warp and hit tests above used Blancmange White, not Finder or Safari.
 
 | Interface checked | What it exposes |
 | --- | --- |

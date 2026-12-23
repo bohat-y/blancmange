@@ -40,7 +40,7 @@ final class FinderPreview: NSWindow {
             }
         }
         super.init(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
-        title = "Jelly Finder • Live copy"
+        title = "Blancmange Finder • Live copy"
         isReleasedWhenClosed = false
         isOpaque = false
         backgroundColor = .clear

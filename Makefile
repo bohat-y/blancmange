@@ -1,8 +1,8 @@
 SHELL := /bin/bash
 export CLANG_MODULE_CACHE_PATH := $(CURDIR)/.build/ModuleCache
-LAB := .build/JellyLab.app
-PEER := $(LAB)/Contents/Helpers/JellyTarget.app
-FINDER := .build/JellyFinder.app
+LAB := .build/Blancmange.app
+PEER := $(LAB)/Contents/Helpers/BlancmangeWhite.app
+FINDER := .build/BlancmangeFinder.app
 COMMON := $(wildcard Sources/Core/*.swift Sources/Shared/*.swift Sources/Rendering/*.swift)
 MAIN := $(wildcard Sources/Lab/*.swift)
 TARGET := $(wildcard Sources/Peer/*.swift)
@@ -21,50 +21,50 @@ build: .build/signed
 	mkdir -p $(LAB)/Contents/{MacOS,Resources} $(PEER)/Contents/{MacOS,Resources}
 	cp .build/Shaders.metallib $(LAB)/Contents/Resources/
 	cp .build/Shaders.metallib $(PEER)/Contents/Resources/
-	sed 's/APP_NAME/JellyLab/g' Info.plist.in > $(LAB)/Contents/Info.plist
-	sed 's/APP_NAME/JellyTarget/g' Info.plist.in > $(PEER)/Contents/Info.plist
-	swiftc -O $(COMMON) Sources/Lab/SkyLight.swift $(TARGET) -o $(PEER)/Contents/MacOS/JellyTarget
-	swiftc -O $(COMMON) $(MAIN) -o $(LAB)/Contents/MacOS/JellyLab
+	sed 's/APP_NAME/Blancmange/g' Info.plist.in > $(LAB)/Contents/Info.plist
+	sed 's/APP_NAME/BlancmangeWhite/g' Info.plist.in > $(PEER)/Contents/Info.plist
+	swiftc -O $(COMMON) Sources/Lab/SkyLight.swift $(TARGET) -o $(PEER)/Contents/MacOS/BlancmangeWhite
+	swiftc -O $(COMMON) $(MAIN) -o $(LAB)/Contents/MacOS/Blancmange
 	codesign --force --sign - $(PEER)
 	codesign --force --sign - $(LAB)
 	codesign --verify --deep --strict $(LAB)
 	touch $@
 
 run: build
-	set -o pipefail; $(LAB)/Contents/MacOS/JellyLab 2>&1 | tee .build/run.log
+	set -o pipefail; $(LAB)/Contents/MacOS/Blancmange 2>&1 | tee .build/run.log
 
 demo: build
-	set -o pipefail; $(LAB)/Contents/MacOS/JellyLab --demo 2>&1 | tee .build/demo.log
+	set -o pipefail; $(LAB)/Contents/MacOS/Blancmange --demo 2>&1 | tee .build/demo.log
 
 pacing: build
-	set -o pipefail; $(LAB)/Contents/MacOS/JellyLab --demo --pacing 2>&1 | tee .build/pacing.log
+	set -o pipefail; $(LAB)/Contents/MacOS/Blancmange --demo --pacing 2>&1 | tee .build/pacing.log
 
 collide: build
-	set -o pipefail; $(LAB)/Contents/MacOS/JellyLab --collide 2>&1 | tee .build/collide.log
+	set -o pipefail; $(LAB)/Contents/MacOS/Blancmange --collide 2>&1 | tee .build/collide.log
 
 relay: build
-	set -o pipefail; $(LAB)/Contents/MacOS/JellyLab --demo --relay 2>&1 | tee .build/relay.log
+	set -o pipefail; $(LAB)/Contents/MacOS/Blancmange --demo --relay 2>&1 | tee .build/relay.log
 
 finder: .build/finder-signed
-	set -o pipefail; $(FINDER)/Contents/MacOS/JellyFinder 2>&1 | tee .build/finder.log
+	set -o pipefail; $(FINDER)/Contents/MacOS/BlancmangeFinder 2>&1 | tee .build/finder.log
 
 .build/finder-signed: $(COMMON) Sources/Lab/SkyLight.swift $(wildcard Sources/Finder/*.swift) Makefile Info.plist.in
 	mkdir -p $(FINDER)/Contents/MacOS
-	sed 's/APP_NAME/JellyFinder/g' Info.plist.in > $(FINDER)/Contents/Info.plist
-	swiftc -O $(filter %.swift,$^) -o $(FINDER)/Contents/MacOS/JellyFinder
+	sed 's/APP_NAME/BlancmangeFinder/g' Info.plist.in > $(FINDER)/Contents/Info.plist
+	swiftc -O $(filter %.swift,$^) -o $(FINDER)/Contents/MacOS/BlancmangeFinder
 	codesign --force --sign - $(FINDER)
 	codesign --verify --strict $(FINDER)
 	touch $@
 
 debug: build
-	set -o pipefail; $(LAB)/Contents/MacOS/JellyLab --debug 2>&1 | tee .build/debug.log
+	set -o pipefail; $(LAB)/Contents/MacOS/Blancmange --debug 2>&1 | tee .build/debug.log
 
 transaction: build
-	set -o pipefail; $(LAB)/Contents/MacOS/JellyLab --transaction 2>&1 | tee .build/transaction.log
+	set -o pipefail; $(LAB)/Contents/MacOS/Blancmange --transaction 2>&1 | tee .build/transaction.log
 
 probe: build
 	csrutil status
-	set -o pipefail; $(LAB)/Contents/MacOS/JellyLab --probe 2>&1 | tee .build/probe.log
+	set -o pipefail; $(LAB)/Contents/MacOS/Blancmange --probe 2>&1 | tee .build/probe.log
 
 compare investigate: build
 	csrutil status
@@ -72,7 +72,7 @@ compare investigate: build
 		status=0; \
 		for mode in --direct --transaction; do \
 			echo "Testing $$mode"; \
-			$(LAB)/Contents/MacOS/JellyLab --external --$(if $(filter investigate,$@),investigate,probe) "$$mode" || status=$$?; \
+			$(LAB)/Contents/MacOS/Blancmange --external --$(if $(filter investigate,$@),investigate,probe) "$$mode" || status=$$?; \
 			if ((status > 1)); then exit $$status; fi; \
 		done; \
 		exit $$status; \

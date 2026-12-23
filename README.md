@@ -1,4 +1,6 @@
-# Jelly Lab
+# Blancmange
+
+macOS windows made of jelly.
 
 A Swift/AppKit experiment with two cooperating windows, local spring physics, Metal rendering and native SkyLight deformation.
 
@@ -20,22 +22,22 @@ From this directory in a logged-in desktop Terminal with Xcode and its Metal com
 | `make pacing` | Run the demo with Metal presentation timing enabled, then drag either window. |
 | `make meshbench` | Benchmark mesh interpolation and validation on the CPU and compare a synchronous Metal compute version when a GPU is available. |
 | `make relay` | Repeat the demo with the earlier cross-process path for the white window. |
-| `make finder` | Open the separate JellyFinder demo and select a single Finder window for a live, draggable copy. Requires macOS 15.2 or newer. |
+| `make finder` | Open the separate BlancmangeFinder demo and select a single Finder window for a live, draggable copy. Requires macOS 15.2 or newer. |
 | `make debug` | Start both windows with the live mesh overlay enabled. |
 | `make investigate` | Compare the controller and owner on the same white window, once per API. Allow about 18 seconds. |
 | `make compare` | Test external submission without cooperation, first direct and then transactional. Allow about 12 seconds. |
 | `make probe` | Print SIP status, run a six-second cooperative drag and hit test, and exit. |
 | `make transaction` | Open both interactive windows using SkyLight transactions. |
 | `make test` | Exercise physics, mesh packing, pipes and a simulated window backend without a display. |
-| `make build` | Create and ad hoc sign `.build/JellyLab.app` and its bundled companion. |
+| `make build` | Create and ad hoc sign `.build/Blancmange.app` and its bundled companion. |
 
-The black window belongs to Jelly Lab. The white window belongs to Jelly Target, a separate app with its own PID and bundle identifier. Both owners draw continuously and move their own real frames. By default each app runs the same solver in its own process and applies the mesh with its own SkyLight connection. Each frame sends the window's new position and its mesh in one SkyLight transaction. The owner clears the warp after settling, on reset or at shutdown.
+The black window belongs to Blancmange. The white window belongs to Blancmange White, a separate app with its own PID and bundle identifier. Both owners draw continuously and move their own real frames. By default each app runs the same solver in its own process and applies the mesh with its own SkyLight connection. Each frame sends the window's new position and its mesh in one SkyLight transaction. The owner clears the warp after settling, on reset or at shutdown.
 
-Press **F** for a caption along the bottom edge. The white window shows **Owner** there when it runs its own physics. **Relay** means the white window sends moves to Jelly Lab and receives meshes over a pipe. Both `make relay` and the cooperative `make probe` exercise that path. **Target** means the controller is testing external submission with `make compare`, `make investigate` or the `--external` executable flag. The two-window demo uses no global mouse monitor, screen capture, injection, or change to SIP.
+Press **F** for a caption along the bottom edge. The white window shows **Owner** there when it runs its own physics. **Relay** means the white window sends moves to Blancmange and receives meshes over a pipe. Both `make relay` and the cooperative `make probe` exercise that path. **Target** means the controller is testing external submission with `make compare`, `make investigate` or the `--external` executable flag. The two-window demo uses no global mouse monitor, screen capture, injection, or change to SIP.
 
 Each owner announces its AppKit window number and PID at launch, before dragging and before calibration. The driver checks the PID against its own process or the child it launched. If Quartz has no entry yet (`quartz=unlisted`), the driver uses the direct AppKit announcement or the child's dedicated pipe. A conflicting PID blocks the warp. The latest Terminal output is saved in `.build/run.log` or `.build/probe.log`.
 
-Drag either surface, flick it, and release. Look for lag at the far edge and continued movement of the lines. After the bounce, the frame should be rectangular at the drop location. **Esc** clears the selected warp. **Q** in Jelly Lab ends both apps. The × button closes the corresponding app.
+Drag either surface, flick it, and release. Look for lag at the far edge and continued movement of the lines. After the bounce, the frame should be rectangular at the drop location. **Esc** clears the selected warp. **Q** in Blancmange ends both apps. The × button closes the corresponding app.
 
 ## Test contact and rendering
 
@@ -43,18 +45,18 @@ Start with both windows floating side by side. Drag one partway into the other, 
 
 * `Sources/Core/Contact.swift` computes pressure from the overlap of the two unwarped frames. `Sources/Shared/WindowPair.swift` exchanges changed positions, visibility and drag state over nonblocking pipes. Neither owner waits for a reply.
 * `Sources/Core/WarpGrid.swift` interpolates the 5 × 5 control grid into a 17 × 17 native warp and checks that every cell remains convex. If a cell would fold, it straightens the curves for that frame. Calibration and the relay and external experiments keep their original 5 × 5 grids and run without contact.
-* `Sources/Rendering/Cloth.metal` draws a slow cloth in bold lines that swell with the light. They are 16 points apart, because finer ones smear to gray in a compressed screen recording. The black window prints the lit side in white and the white window prints the shade in black. The folds are shaded on an 8-point grid, and only the lines are worked out per pixel. AppKit draws the controls, and SkyLight applies the warp to the entire window. The startup log identifies each renderer. A missing Metal device or pipeline falls back to AppKit. After building, run `.build/JellyLab.app/Contents/MacOS/JellyLab --cpu --collide` to compare with the fallback.
+* `Sources/Rendering/Cloth.metal` draws a slow cloth in bold lines that swell with the light. They are 16 points apart, because finer ones smear to gray in a compressed screen recording. The black window prints the lit side in white and the white window prints the shade in black. The folds are shaded on an 8-point grid, and only the lines are worked out per pixel. AppKit draws the controls, and SkyLight applies the warp to the entire window. The startup log identifies each renderer. A missing Metal device or pipeline falls back to AppKit. After building, run `.build/Blancmange.app/Contents/MacOS/Blancmange --cpu --collide` to compare with the fallback.
 
 ## Try a live Finder copy
 
-1. Open a regular Finder window and run `make finder`. Select that window in the [macOS sharing picker](https://developer.apple.com/documentation/screencapturekit/sccontentsharingpicker). Cancel to quit. JellyFinder checks the [selected windows](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/includedwindows) before starting.
+1. Open a regular Finder window and run `make finder`. Select that window in the [macOS sharing picker](https://developer.apple.com/documentation/screencapturekit/sccontentsharingpicker). Cancel to quit. BlancmangeFinder checks the [selected windows](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/includedwindows) before starting.
 2. Drag anywhere on **FINDER COPY**. The original stays in place. Buttons, files and folders inside the preview are pixels. Use the original for navigation.
 3. Press **F** on the copy. Flick the copy to test movement. Place it next to Finder and scroll the original to test content updates. The preview keeps its initial size and fits new frames inside it.
 4. Press **Q** or **Esc** with the copy focused to stop capture and quit. Closing the original can also end the stream.
 
 **Move** averages the time from handling movement through submitting the warp. **Frame** averages the time from the source frame's [display timestamp](https://developer.apple.com/documentation/screencapturekit/scstreamframeinfo/displaytime) through enqueueing it for preview. These timings run independently. Adding them would give a misleading number. Neither includes the final display refresh. A dash means there were no timed samples during the interval, which is common for static content.
 
-JellyFinder uses only the selected window's video. Frames stay in memory. Terminal output in `.build/finder.log` includes timing, geometry and diagnostic messages. No Accessibility permission or change to window managers is required.
+BlancmangeFinder uses only the selected window's video. Frames stay in memory. Terminal output in `.build/finder.log` includes timing, geometry and diagnostic messages. No Accessibility permission or change to window managers is required.
 
 ## Use the trackpad
 
@@ -103,7 +105,7 @@ Statistics start hidden. Press **F** to toggle them on either window. Each windo
 
 ## See the physics
 
-Press **D** in either window to toggle its overlay, including during a drag. Start with `make debug` or pass `--debug` to the JellyLab executable. [Watch the offline mesh preview](JellyDebug.mp4).
+Press **D** in either window to toggle its overlay, including during a drag. Start with `make debug` or pass `--debug` to the Blancmange executable. [Watch the offline mesh preview](JellyDebug.mp4).
 
 - The 25 dots and 40 lines show the solver's vertices and springs. The outer markers sit slightly inside the rounded corners for visibility.
 - The ring marks the vertex pinned under the pointer. **Pin** counts from 1 at the upper left, going across each row. Release the mouse to unpin it.
@@ -144,17 +146,17 @@ The probe reports PASS per process only for this full sequence. In cooperative m
 
 The 15.06.12 desktop recording and matching direct-mode log show the following with SIP enabled.
 
-- At 6.65 seconds the Jelly Lab window bends around the grab. The log shows a normal hit area after release.
-- At 15.6 seconds the Jelly Target window remains rectangular and its ring stays centered during calibration. Its three hit samples stay `[true, true, false]` before, during and after the warp request, despite the direct call returning zero.
-- The click ending calibration landed about 120 points above the ring. The updated interactive probe ignores clicks outside the two possible ring positions. The recording did not test Jelly Lab's calibration.
+- At 6.65 seconds the Blancmange window bends around the grab. The log shows a normal hit area after release.
+- At 15.6 seconds the Blancmange White window remains rectangular and its ring stays centered during calibration. Its three hit samples stay `[true, true, false]` before, during and after the warp request, despite the direct call returning zero.
+- The click ending calibration landed about 120 points above the ring. The updated interactive probe ignores clicks outside the two possible ring positions. The recording did not test Blancmange's calibration.
 
-The subsequent `make compare` desktop log recorded the expected shift and restoration for Jelly Lab with **both APIs**. Jelly Target's hit area stayed unchanged with both. This comparison measured hit geometry. Only the direct run above has a corresponding visual observation.
+The subsequent `make compare` desktop log recorded the expected shift and restoration for Blancmange with **both APIs**. Blancmange White's hit area stayed unchanged with both. This comparison measured hit geometry. Only the direct run above has a corresponding visual observation.
 
-The same-window owner control then shifted Jelly Target's hit area with both APIs. The new cooperative `make probe` run passed for both windows, including 165 motion submissions from Jelly Target, a successful calibration shift and restoration.
+The same-window owner control then shifted Blancmange White's hit area with both APIs. The new cooperative `make probe` run passed for both windows, including 165 motion submissions from Blancmange White, a successful calibration shift and restoration.
 
 ## Compare the submitting processes
 
-Run `make investigate` with both windows uncovered. Jelly Lab checks both windows as before. After the white window returns to its baseline hit area, Jelly Target applies the same fixed shift to that same window for two seconds. Jelly Lab measures both phases. Each run also queries the rights reported for the two test windows without changing them.
+Run `make investigate` with both windows uncovered. Blancmange checks both windows as before. After the white window returns to its baseline hit area, Blancmange White applies the same fixed shift to that same window for two seconds. Blancmange measures both phases. Each run also queries the rights reported for the two test windows without changing them.
 
 Read the two `Same window` lines in `.build/investigate.log`. If the controller shows `unchanged` and the owner shows `shifted`, the target itself supports the warp and the outcome depends on the submitting connection. If both show `unchanged`, investigate the target's rendering or measurement before attributing the result to permissions. A completed comparison can report an unchanged hit area. A missing phase or failed restoration makes the comparison incomplete.
 

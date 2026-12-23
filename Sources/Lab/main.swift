@@ -35,7 +35,7 @@ final class Lab: NSObject, NSApplicationDelegate {
         }
         child.standardOutput = events
         child.executableURL = Bundle.main.bundleURL
-            .appendingPathComponent("Contents/Helpers/JellyTarget.app/Contents/MacOS/JellyTarget")
+            .appendingPathComponent("Contents/Helpers/BlancmangeWhite.app/Contents/MacOS/BlancmangeWhite")
         var args = CommandLine.arguments.dropFirst().filter {
             ["--probe", "--transaction", "--investigate", "--demo", "--debug", "--cpu", "--pacing"].contains($0)
         }
