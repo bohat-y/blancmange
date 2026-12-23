@@ -29,7 +29,7 @@ From this directory in a logged-in desktop Terminal with Xcode and its Metal com
 | `make test` | Exercise physics, mesh packing, pipes and a simulated window backend without a display. |
 | `make build` | Create and ad hoc sign `.build/JellyLab.app` and its bundled companion. |
 
-The black window belongs to Jelly Lab. The white window belongs to Jelly Target, a separate app with its own PID and bundle identifier. Both owners draw continuously and move their own real frames. By default each app runs the same solver in its own process and applies the mesh directly with its own SkyLight connection. The owner clears the warp after settling, on reset or at shutdown.
+The black window belongs to Jelly Lab. The white window belongs to Jelly Target, a separate app with its own PID and bundle identifier. Both owners draw continuously and move their own real frames. By default each app runs the same solver in its own process and applies the mesh with its own SkyLight connection. Each frame sends the window's new position and its mesh in one SkyLight transaction. The owner clears the warp after settling, on reset or at shutdown.
 
 The white window shows **OWNER** when it runs its own physics. **RELAY** means the white window sends moves to Jelly Lab and receives meshes over a pipe. Both `make relay` and the cooperative `make probe` exercise that path. **TARGET** means the controller is testing external submission with `make compare`, `make investigate` or the `--external` executable flag. The two-window demo uses no global mouse monitor, screen capture, injection, or change to SIP.
 
@@ -39,10 +39,10 @@ Drag either surface, flick it, and release. Look for lag at the far edge and con
 
 ## Test contact and rendering
 
-Start with both windows floating side by side. Drag one partway into the other, pause, then pull away. Try a vertical approach too. **D** shows the physics grid. Contact activates while at least one window is being dragged. Both owners flatten the facing edges and allow the free sides to expand. On release the springs relax, even if the frames overlap. Deep overlap fades out the pressure so you can stack windows. A fast drag or a grab directly on the touching edge can still produce overlap.
+Start with both windows floating side by side. Drag one partway into the other, pause, then pull away. Try a vertical approach too. **D** shows the physics grid. Contact activates while at least one window is being dragged. Both owners flatten the facing edges and allow the free sides to expand. On release the springs relax, even if the frames overlap. A tiled window and a default one meet along the edge they share. Deep overlap fades out the pressure so you can stack windows. A fast drag or a grab directly on the touching edge can still produce overlap.
 
 * `Sources/Core/Contact.swift` computes pressure from the overlap of the two unwarped frames. `Sources/Shared/WindowPair.swift` exchanges changed positions, visibility and drag state over nonblocking pipes. Neither owner waits for a reply.
-* `Sources/Core/WarpGrid.swift` interpolates the 5 × 5 control grid into a 17 × 17 native warp and checks that every cell remains convex. If a cell would fold, the driver uses the original grid for that frame. Calibration and the relay and external experiments keep their original 5 × 5 grids and run without contact.
+* `Sources/Core/WarpGrid.swift` interpolates the 5 × 5 control grid into a 17 × 17 native warp and checks that every cell remains convex. If a cell would fold, it straightens the curves for that frame. Calibration and the relay and external experiments keep their original 5 × 5 grids and run without contact.
 * `Sources/Rendering` draws the ribbon as 35 antialiased Metal strips on the display clock. AppKit draws the controls, and SkyLight applies the warp to the entire window. The startup log identifies each renderer. A missing Metal device or pipeline falls back to AppKit. After building, run `.build/JellyLab.app/Contents/MacOS/JellyLab --cpu --collide` to compare with the fallback.
 
 ## Try a live Finder copy
@@ -56,11 +56,26 @@ Start with both windows floating side by side. Drag one partway into the other, 
 
 JellyFinder uses only the selected window's video. Frames stay in memory. Terminal output in `.build/finder.log` includes timing, geometry and diagnostic messages. No Accessibility permission or change to window managers is required.
 
+## Tilt the laptop
+
+Run `TILT=1 make run` on an Apple silicon MacBook. Each window slumps toward the low side as one soft block: the corners grip, the edges bow and the middle piles up downhill. It jiggles when the tilt changes. The windows treat the position about a second after launch as level.
+
+* `Sources/Shared/TiltSource.swift` reads the built-in accelerometer and gyro through IOKit HID at 200 Hz. Both are undocumented. No root access was needed on the tested M4 Pro.
+* `Sources/Core/GravityFilter.swift` combines them. The gyro follows rotation, so sliding the laptop sideways reads as far less tilt than it did with the accelerometer alone. If the gyro keeps contradicting the accelerometer, the filter drops it and says so in the Terminal.
+* `JELLY_TILT_GAIN` sets the strength. The default is 10.
+* `JELLY_TILT_BOUNCE` sets how long it jiggles, from 0 (syrup) to 1 (hardly stops). The default is 0.6.
+
+## Close a window
+
+The red button burns the window like a sheet of paper. `Sources/Rendering/Burn.metal` first works out when the fire reaches each point. Every frame compares that map with the clock, so the ragged edge, scorching, embers, flames, sparks and ash all follow the same fire. The window grows by a transparent margin to give the flames room.
+
+`JELLY_BURN` sets the seconds the fire needs for a default-size window. The default is 2.2. Larger windows take a little longer.
+
 ## Check motion and frame pacing
 
 Run `make pacing` and look in `.build/pacing.log` for **Metal presentation gaps**. Every 60 measured intervals, the log reports the median, 95th percentile and longest interval between Metal drawable presentations. A steady 120 Hz corresponds to about 8.33 ms. A steady 60 Hz corresponds to 16.67 ms. A much higher maximum can indicate a hitch, occlusion or a refresh rate change. Untimed counts callbacks with zero presentation time. These measurements cover the ribbon layer. SkyLight does not report when its deformation appeared through the submission calls used here.
 
-The regular paired windows take the latest drag position, update the frame, integrate the springs and submit the warp in the same display callback that draws the ribbon. A low-frequency timer handles cleanup when display callbacks stop. The separate relay and calibration experiments retain their timer clock.
+The regular paired windows take the latest drag position, integrate the springs and submit the move and the warp together in one display callback. During a drag only SkyLight moves the window. AppKit learns the new position after the release, or when the window reaches another display. If both move it, AppKit's request sometimes arrives after SkyLight's next one and pulls the window back a step. A held or tilted window that has come to rest keeps its warp without sending it again. A low-frequency timer handles cleanup when display callbacks stop. The separate relay and calibration experiments retain their timer clock.
 
 `make meshbench` checks the compute shader against the CPU result on a repeatable 385-frame path before reporting GPU times. It measures the round trip to a validated CPU array because the native warp call takes a CPU pointer. Only this benchmark waits for Metal completion. The live path keeps geometry on the CPU.
 
@@ -70,9 +85,9 @@ Statistics start hidden. Press **F** to toggle them on either window. Each windo
 
 | Counter | Measurement |
 | --- | --- |
-| FPS | Metal frame submissions or fallback AppKit draws per second. The display link requests up to 120 Hz. Actual presentation depends on the display and compositor. |
+| FPS | Metal frame submissions or fallback AppKit draws per second. The display link requests up to 120 Hz. On displays faster than 90 Hz the ribbon is drawn on every second refresh, while the window still moves and warps on every one. Actual presentation depends on the display and compositor. |
 | Hz mesh | Owner warp submissions returning zero per second, including settling and calibration. This cannot confirm visible deformation. During external tests, the white window counts only its own submissions. |
-| ms submit | Mean time from the latest handled drag event or scripted move to the return of its warp call. Includes waiting for the display callback, frame movement, solver scheduling and, in relay mode, both pipe trips. A dash means no new move was sampled. Event delivery before the move and time to display the pixels are outside this interval. |
+| ms submit | Mean time from the latest handled drag event or scripted move to the return of its warp call. Frames without a new event are not counted. Includes waiting for the display callback, frame movement, solver scheduling and, in relay mode, both pipe trips. A dash means no new move was sampled. Event delivery before the move and time to display the pixels are outside this interval. |
 | kB/s | Raw vertex bytes submitted per second in decimal kilobytes. The 17 × 17 grid carries 4,624 bytes per submission and the 5 × 5 grid carries 400. JSON framing, debug messages and pixel data are excluded. |
 
 ## See the physics
@@ -107,7 +122,9 @@ The probe reports PASS per process only for this full sequence. In cooperative m
 
 ## Implementation notes
 
-- The solver divides each display interval into spring steps close to 1/120 s, limiting catch-up to eight steps. Neighboring vertices share velocity through damping. A nonuniform 5 × 5 grid places one vertex at the press. Local strain limits keep narrow cells from flattening the entire mesh. On release the former pin joins the other springs. The owner clears the warp after settling.
+- The solver divides each display interval into spring steps close to 1/120 s, limiting catch-up to eight steps. Neighboring vertices share velocity through damping. A nonuniform 5 × 5 grid places one vertex at the press. Local strain limits keep narrow cells from flattening the entire mesh. On release the former pin joins the other springs. Pressing a window that is still moving carries its shape and momentum onto the new grid. The owner clears the warp after settling.
+- WindowServer moves a mesh along with its window, and AppKit sends its own move at the end of the run loop turn. A warp for the new position sent before that move ends up one whole move too far. On macOS 15.8.3, with 40-point steps, `SLSSetWindowWarp` after `setFrameTopLeftPoint` left the hit area 40 points ahead on every frame. Putting `SLSTransactionMoveWindowWithGroup` and `SLSTransactionSetWindowWarp` in one transaction left it exactly in place. AppKit still gets the same move, so `NSWindow.frame` stays correct.
+- WindowServer bends the window shadow with the mesh. Keeping it on added 1 to 3 percent of a core in WindowServer for one window at 120 submissions per second.
 - Examining the installed arm64 SkyLight on macOS 15.8.3 (24H241) showed that `SLSSetWindowWarp` reads four single-precision floats per vertex. A 5 × 5 mesh occupies 400 bytes. Each row runs left to right with local x/y and global Quartz x/y in points. The origin is at the top left of the primary display.
 - The local disassembly includes a path returning zero without sending the warp and a path that returns zero after the Mach message. A zero result alone proves neither rendering nor hit-testing. This API is private and may change between OS builds.
 - In transaction mode, the submitting app creates a retained SkyLight transaction, calls `SLSTransactionSetWindowWarp`, commits and releases. The same path clears the mesh. Submission status zero in this mode means the app issued the commit. It provides no confirmation of rendering.

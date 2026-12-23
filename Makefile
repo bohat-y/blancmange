@@ -10,10 +10,12 @@ TARGET := $(wildcard Sources/Peer/*.swift)
 .PHONY: build run demo pacing collide relay debug probe compare investigate transaction test finder
 build: .build/signed
 
-.build/Ribbon.metallib: Sources/Rendering/Ribbon.metal Makefile
+.build/%.air: Sources/Rendering/%.metal Makefile
 	mkdir -p .build
-	xcrun -sdk macosx metal -fmodules-cache-path="$(CLANG_MODULE_CACHE_PATH)" -c $< -o .build/Ribbon.air
-	xcrun -sdk macosx metallib .build/Ribbon.air -o $@
+	xcrun -sdk macosx metal -fmodules-cache-path="$(CLANG_MODULE_CACHE_PATH)" -c $< -o $@
+
+.build/Ribbon.metallib: .build/Ribbon.air .build/Burn.air
+	xcrun -sdk macosx metallib $^ -o $@
 
 .build/signed: $(COMMON) $(MAIN) $(TARGET) Makefile Info.plist.in .build/Ribbon.metallib
 	mkdir -p $(LAB)/Contents/{MacOS,Resources} $(PEER)/Contents/{MacOS,Resources}
@@ -79,7 +81,7 @@ compare investigate: build
 test: .build/tests
 	.build/tests
 
-.build/tests: $(COMMON) Sources/Lab/SkyLight.swift $(filter-out Sources/Peer/main.swift,$(TARGET)) Sources/Finder/PreviewLayout.swift Sources/Finder/CaptureOutput.swift Tests/Contacts.swift Tests/main.swift Makefile
+.build/tests: $(COMMON) Sources/Lab/SkyLight.swift $(filter-out Sources/Peer/main.swift,$(TARGET)) Sources/Finder/PreviewLayout.swift Sources/Finder/CaptureOutput.swift Tests/Contacts.swift Tests/Shape.swift Tests/main.swift Makefile
 	mkdir -p .build
 	swiftc $(filter %.swift,$^) -o $@
 

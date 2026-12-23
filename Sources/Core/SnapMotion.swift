@@ -1,11 +1,9 @@
 import Foundation
 
-// Springs a window frame — origin *and* size — into a snap tile with a damped
-// spring, so the window flows into a half- or quarter-screen tile with a fluid
-// overshoot instead of jumping. Kept free of AppKit so the tile geometry and
-// the spring stay unit-testable. All coordinates are the top-left space the
-// windows already use (y grows downward from the top of the display).
-struct SnapMotion {
+// Picks the half- or quarter-screen tile for a released window. Kept free of
+// AppKit so the geometry stays unit-testable. All coordinates are the top-left
+// space the windows already use (y grows downward from the top of the display).
+enum SnapMotion {
     // Screen edges in the top-left coordinate space.
     struct Bounds {
         let left, right, top, bottom: Double
@@ -13,47 +11,6 @@ struct SnapMotion {
 
     // Duration of the snap resize animation, in seconds.
     static let duration = 0.4
-
-    // ~2.4 Hz, lightly underdamped so the tile arrives with a small, fluid
-    // overshoot and settles cleanly.
-    static let omega = 15.0
-    static let zeta = 0.78
-
-    var origin: Point
-    var size: Point
-    var originVelocity: Point = .zero
-    var sizeVelocity: Point = .zero
-    let originTarget: Point
-    let sizeTarget: Point
-
-    // Advance one step. Returns true once the frame has arrived so the caller
-    // can stop driving the resize.
-    mutating func advance(dt: Double) -> Bool {
-        let stiffness = Self.omega * Self.omega
-        let damping = 2 * Self.zeta * Self.omega
-        let originPull: Point = (originTarget - origin) * stiffness
-        let originDrag: Point = originVelocity * damping
-        let originAccel: Point = originPull - originDrag
-        originVelocity += originAccel * dt
-        origin += originVelocity * dt
-
-        let sizePull: Point = (sizeTarget - size) * stiffness
-        let sizeDrag: Point = sizeVelocity * damping
-        let sizeAccel: Point = sizePull - sizeDrag
-        sizeVelocity += sizeAccel * dt
-        size += sizeVelocity * dt
-
-        let near = abs(originTarget.x - origin.x) + abs(originTarget.y - origin.y)
-            + abs(sizeTarget.x - size.x) + abs(sizeTarget.y - size.y) < 1
-        let slow = abs(originVelocity.x) + abs(originVelocity.y)
-            + abs(sizeVelocity.x) + abs(sizeVelocity.y) < 4
-        guard near && slow else { return false }
-        origin = originTarget
-        size = sizeTarget
-        originVelocity = .zero
-        sizeVelocity = .zero
-        return true
-    }
 
     // The tile the window should snap to when released with the pointer near a
     // screen edge or corner: left/right edge → that half, top/bottom edge → that

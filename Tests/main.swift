@@ -1,5 +1,7 @@
 import Foundation
 
+setlinebuf(stdout) // Keep the results printed before a failed check.
+
 // Exercise the real feedback wire format and owner renderer in a separate
 // process. Substitute a recording backend only at the WindowServer boundary.
 if CommandLine.arguments.contains("--mock-owner") {
@@ -82,11 +84,11 @@ print(String(format: "PASS: 80pt pull, %.1fpt lag, %.1fpt overshoot, %.3fs to se
 final class Fake: WindowBackend {
     let method = "mock"
     func rights(_ id: UInt32) -> String { "mock" }
-    var applied = 0, cleared = 0
+    var applied = 0, cleared = 0, placed: [Point] = []
     var lastPayload: [Vertex] = []
     var warped = false, ignoresWarp = false
     var error: Int32 = 0
-    var listed = true
+    var listed = true, canPlace = false
     func owner(_ id: UInt32) -> Int32? { listed ? (id == 10 ? 42 : 99) : nil }
     func hit(_ id: UInt32, at point: Point) -> Bool {
         let x = point.x - origin.x - (warped ? Jelly.testShift : 0)
@@ -98,6 +100,10 @@ final class Fake: WindowBackend {
         applied += 1
         warped = !ignoresWarp
         return error
+    }
+    func place(_ mesh: [Vertex], on id: UInt32, at origin: Point) -> Int32 {
+        placed.append(origin)
+        return apply(mesh, to: id)
     }
     func clear(_ id: UInt32) -> Int32 {
         precondition(id == 10)
@@ -316,6 +322,20 @@ precondition(!transaction.submit(0, 10, 0, nil))
 precondition(lastToken == nil && committed == 2)
 print("PASS: mock transaction encode, commit, release, clear and failed creation")
 
+// The move has to precede the mesh, or WindowServer carries the mesh too far.
+var order: [String] = []
+var placing = WarpTransaction(create: { _ in Unmanaged.passRetained(Token()).toOpaque() },
+                              encode: { _, _, _, _, _ in order.append("warp") },
+                              commit: { _, flag in order.append("commit \(flag)") })
+precondition(!test.vertices.withUnsafeBytes { placing.place(12, 10, 5, $0.baseAddress, at: origin) })
+placing.move = { _, window, point in
+    precondition(window == 10 && point == CGPoint(x: origin.x, y: origin.y))
+    order.append("move")
+}
+precondition(test.vertices.withUnsafeBytes { placing.place(12, 10, 5, $0.baseAddress, at: origin) })
+precondition(order == ["move", "warp", "commit 0"])
+print("PASS: an owned window moves and warps in one transaction, move first")
+
 let pipe = Pipe()
 var delivered = false
 var announced = false
@@ -446,6 +466,10 @@ print("PASS: latest complete image, original display timestamp and immediate ren
 try testContacts()
 
 testMotion()
+testRegrab()
+testFastDrags()
+testResizeAndTilt()
+testGravityFilter()
 
 let pacing = PresentationTiming()
 precondition(pacing.record(1) == nil && pacing.record(0) == nil)

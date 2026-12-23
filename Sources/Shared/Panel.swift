@@ -3,15 +3,31 @@ import AppKit
 final class Panel: NSView {
     override var isFlipped: Bool { true }
     var peer = false
-    var debugMesh: MeshDebug? { didSet { needsDisplay = true } }
+    // The mesh summary takes the clock's place while the overlay is on.
+    var debugMesh: MeshDebug? { didSet { needsDisplay = true; clock.isHidden = debugMesh != nil } }
     let metrics = WindowMetrics()
     var showMetrics = false { didSet { needsDisplay = true } }
-    var status = "Drag anywhere to pull the mesh" { didSet { needsDisplay = true } }
+    var status = "Drag anywhere to pull the mesh" { didSet { if status != oldValue { needsDisplay = true } } }
     var metalBackground = false
     private var lastTenth = -1
-    private let method = CommandLine.arguments.contains("--transaction") ? "TRANSACTION" : "DIRECT"
     private let mode = TargetMode(arguments: CommandLine.arguments)
+    // Interactive owners send each move and warp together.
+    private lazy var method = mode == .independent ? "MOVE + WARP"
+        : CommandLine.arguments.contains("--transaction") ? "TRANSACTION" : "DIRECT"
     private let start = ProcessInfo.processInfo.systemUptime
+    // The clock ticks ten times a second. In its own view it repaints a few
+    // hundred pixels. Drawn by the panel it repainted the whole window, which
+    // took most of a frame once the window filled a 6K display.
+    private let clock = ClockView()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        clock.frame = NSRect(x: frame.width - 110, y: frame.height - 35, width: 90, height: 20)
+        clock.autoresizingMask = [.minXMargin, .minYMargin]
+        addSubview(clock)
+    }
+
+    required init?(coder: NSCoder) { nil }
 
     enum WindowButton { case close, minimize, maximize }
     // Traffic-light buttons, top-left in the flipped (y-down) panel space.
@@ -36,9 +52,11 @@ final class Panel: NSView {
         let tenth = Int((now - start) * 10)
         if tenth != lastTenth {
             lastTenth = tenth
-            needsDisplay = true
+            clock.show(String(format: "%.1f s", now - start), ink: peer ? .black : .white)
         }
-        if let sample = metrics.draw(now: now), sample.meshHz > 0 {
+        if let sample = metrics.draw(now: now) {
+            if showMetrics { needsDisplay = true }
+            guard sample.meshHz > 0 else { return }
             let name = peer ? "target" : "local"
             fputs("[\(name)] \(metrics.fields.joined(separator: "  |  "))  (\(sample.moves) moves)\n", stderr)
         }
@@ -146,7 +164,9 @@ final class Panel: NSView {
             label(key, cap.midX, cap.midY, mono, ink, align: 0.5)
             label(action, cap.maxX + 6, cap.midY, .systemFont(ofSize: 12), muted)
         }
-        label(debugMesh?.summary ?? String(format: "%.1f s", time), bounds.width - 20, baseY - 25, mono, muted, align: 1)
+        if let debugMesh {
+            label(debugMesh.summary, bounds.width - 20, baseY - 25, mono, muted, align: 1)
+        }
         ink.withAlphaComponent(0.24).setStroke()
         shape.stroke()
         if let mesh = debugMesh, let pin = mesh.pin {
@@ -236,14 +256,15 @@ final class Panel: NSView {
 
     private func drawWaves(time: Double, ink: NSColor) {
         // Vary the spacing and opacity across the ribbon to give its folds depth.
+        let top = 103 + (bounds.height - 300) / 2
         for line in 0...34 {
             let f = Double(line) / 34
             let path = NSBezierPath()
             for step in 0...110 {
-                let x = Double(step) * 4
+                let x = Double(step) * bounds.width / 110
                 let phase = x * 0.014 + f * 3.6
                 let wave = 33 * sin(phase - 1.65 * time) + 12 * sin(phase * 1.9 + time)
-                let p = NSPoint(x: x, y: 103 + 73 * f + wave)
+                let p = NSPoint(x: x, y: top + 73 * f + wave)
                 if step == 0 { path.move(to: p) } else { path.line(to: p) }
             }
             let fade = debugMesh == nil ? 1.0 : 0.22
@@ -251,5 +272,29 @@ final class Panel: NSView {
             path.lineWidth = 1.1
             path.stroke()
         }
+    }
+}
+
+final class ClockView: NSView {
+    override var isFlipped: Bool { true }
+    private var text = ""
+    private var ink = NSColor.white
+
+    func show(_ value: String, ink: NSColor) {
+        guard value != text else { return }
+        text = value
+        self.ink = ink
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let label = text as NSString
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .medium),
+            .foregroundColor: ink.withAlphaComponent(0.65),
+        ]
+        let size = label.size(withAttributes: attributes)
+        label.draw(at: NSPoint(x: bounds.maxX - size.width, y: bounds.midY - size.height / 2),
+                   withAttributes: attributes)
     }
 }

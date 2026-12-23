@@ -20,7 +20,7 @@ final class OwnerRenderer {
         guard let frame else { return clear() }
         guard failure == 0 else { return nil }
         if let vertices = frame.vertices(at: origin) {
-            failure = sky.apply(vertices, to: window)
+            failure = sky.place(vertices, on: window, at: origin)
             if failure == 0 { metrics?.submitted(vertices: vertices.count, movedAt: frame.movedAt) }
         } else {
             failure = -1

@@ -6,24 +6,25 @@ final class MetalWaves: NSObject, MTKViewDelegate {
     let view: MTKView
     private let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
-    private let burnPipeline: MTLRenderPipelineState
+    private let burning: BurnRenderer.Pipelines
     private let slots = DispatchSemaphore(value: 2)
     private let timing = CommandLine.arguments.contains("--pacing") ? PresentationTiming() : nil
     private let name: String
     private var params: SIMD4<Float>
     private var submitted = false
     private let paper: Float
-    // The close burn: when active, the view renders the real content into a
-    // texture and the dissolve shader burns it away. `progress` runs 0 → 1.
-    var burning = false
-    var burnProgress: Float = 0
+    // The close burn. While it is active the view covers the paper and a
+    // transparent margin, and the paper's real content burns away.
+    private var burn: BurnRenderer?
+    var burnSeconds = 0.0
     private var contentTex: MTLTexture?
-    private var chromeTex: MTLTexture?
 
-    // Snapshot of the AppKit chrome, composited into the burn so the controls
-    // burn with the window instead of vanishing.
-    func setChrome(_ image: CGImage) {
-        chromeTex = try? MTKTextureLoader(device: queue.device).newTexture(cgImage: image, options: [.SRGB: false])
+    // `chrome` is a snapshot of the AppKit controls, so they burn with the
+    // window instead of vanishing. Returns how long the burn takes.
+    func ignite(paper: CGSize, chrome: CGImage?) -> Double? {
+        burn = BurnRenderer(queue: queue, pipelines: burning, paper: paper, chrome: chrome)
+        burnSeconds = 0
+        return burn?.duration
     }
 
     init?(frame: NSRect, peer: Bool) {
@@ -43,9 +44,7 @@ final class MetalWaves: NSObject, MTKViewDelegate {
             color.sourceAlphaBlendFactor = .one
             color.destinationAlphaBlendFactor = .oneMinusSourceAlpha
             pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
-            descriptor.vertexFunction = library.makeFunction(name: "burnVertex")
-            descriptor.fragmentFunction = library.makeFunction(name: "burnFragment")
-            burnPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+            burning = try BurnRenderer.Pipelines(library: library)
         } catch {
             fputs("Metal setup failed: \(error)\n", stderr)
             return nil
@@ -69,8 +68,8 @@ final class MetalWaves: NSObject, MTKViewDelegate {
         view.delegate = self
     }
 
-    // Window content size in points, so the ribbon keeps a constant per-point
-    // wave frequency instead of stretching horizontally when the window resizes.
+    // Window content size in points, so the ribbon keeps its wave frequency,
+    // height and line weight instead of stretching when the window resizes.
     private var dims = SIMD4<Float>(Float(Jelly.size.x), Float(Jelly.size.y), 0, 0)
 
     func render(time: Double, debug: Bool) -> Bool {
@@ -78,9 +77,10 @@ final class MetalWaves: NSObject, MTKViewDelegate {
         let w = max(1, view.bounds.width)
         params.y = Float(max(1, view.drawableSize.width / w))   // true pixels per point
         params.w = debug ? 0.22 : 1
-        dims = SIMD4(Float(w), Float(max(1, view.bounds.height)), 0, 0)
+        let page = burn?.paper ?? view.bounds.size
+        dims = SIMD4(Float(max(1, page.width)), Float(max(1, page.height)), 0, 0)
         // Burned pixels must reveal the desktop, so clear transparent while burning.
-        view.clearColor = burning ? MTLClearColorMake(0, 0, 0, 0)
+        view.clearColor = burn != nil ? MTLClearColorMake(0, 0, 0, 0)
                                   : MTLClearColorMake(Double(paper), Double(paper), Double(paper), 1)
         submitted = false
         view.draw()
@@ -105,13 +105,15 @@ final class MetalWaves: NSObject, MTKViewDelegate {
             return
         }
         let bytes = MemoryLayout<SIMD4<Float>>.stride
-        if burning {
-            // Pass 1: render the real wave-on-paper content into an offscreen texture.
-            let dw = max(1, Int(view.drawableSize.width)), dh = max(1, Int(view.drawableSize.height))
-            if contentTex == nil || contentTex!.width != dw || contentTex!.height != dh {
-                let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm,
-                                                                 width: dw, height: dh, mipmapped: false)
+        if let burn {
+            // The waves keep moving on the paper while it burns.
+            let scale = Double(params.y)
+            let size = MTLSize(width: max(1, Int(burn.paper.width * scale)), height: max(1, Int(burn.paper.height * scale)), depth: 1)
+            if contentTex?.width != size.width || contentTex?.height != size.height {
+                let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: size.width,
+                                                                 height: size.height, mipmapped: false)
                 d.usage = [.renderTarget, .shaderRead]
+                d.storageMode = .private
                 contentTex = queue.device.makeTexture(descriptor: d)
             }
             let first = MTLRenderPassDescriptor()
@@ -119,26 +121,12 @@ final class MetalWaves: NSObject, MTKViewDelegate {
             first.colorAttachments[0].loadAction = .clear
             first.colorAttachments[0].storeAction = .store
             first.colorAttachments[0].clearColor = MTLClearColorMake(Double(paper), Double(paper), Double(paper), 1)
-            if let e1 = buffer.makeRenderCommandEncoder(descriptor: first) {
-                drawRibbons(e1, bytes)
-                e1.endEncoding()
+            if let encoder = buffer.makeRenderCommandEncoder(descriptor: first) {
+                drawRibbons(encoder, bytes)
+                encoder.endEncoding()
             }
-            // Pass 2: burn that content away into the drawable.
-            pass.colorAttachments[0].loadAction = .clear
-            pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
-            if let e2 = buffer.makeRenderCommandEncoder(descriptor: pass) {
-                var p0 = SIMD4<Float>(burnProgress, params.x,
-                                      Float(max(1, view.bounds.width)), Float(max(1, view.bounds.height)))
-                var p1 = SIMD4<Float>(paper, paper, paper, 0)
-                var hasChrome: Int32 = chromeTex != nil ? 1 : 0
-                e2.setRenderPipelineState(burnPipeline)
-                e2.setFragmentTexture(contentTex, index: 0)
-                e2.setFragmentTexture(chromeTex ?? contentTex, index: 1)
-                e2.setFragmentBytes(&p0, length: bytes, index: 0)
-                e2.setFragmentBytes(&p1, length: bytes, index: 1)
-                e2.setFragmentBytes(&hasChrome, length: MemoryLayout<Int32>.stride, index: 2)
-                e2.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
-                e2.endEncoding()
+            if let contentTex {
+                burn.draw(into: buffer, pass: pass, content: contentTex, view: view.bounds.size, scale: scale, seconds: burnSeconds)
             }
         } else if let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) {
             drawRibbons(encoder, bytes)

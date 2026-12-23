@@ -75,13 +75,22 @@ final class Driver {
     private let ownerControl: Bool
     private let cooperative: Bool
     private let extent: Point
-    // The live window content size, when it can differ from `extent` (a snap tile
-    // resizes the window). Used so a drag after tiling warps the whole frame.
+    // The live window frame, when it can change without a drag (a snap tile
+    // moves and resizes the window). A released mesh follows it.
     var currentExtent: (() -> Point)?
-    // Tilt mode: keep a resting mesh alive and warping so gravity can pour the
-    // content downhill even when the window isn't being dragged.
-    var ambient = false
     var currentOrigin: (() -> Point)?
+    private var liveExtent: Point { margin?.content ?? currentExtent?() ?? extent }
+    private var liveOrigin: Point? { currentOrigin.map { $0() + (margin?.inset ?? .zero) } }
+    // A transparent border around the content. The mesh stays on the content.
+    private var margin: (inset: Point, content: Point, outer: Point)?
+    // Tilt, in mesh space. While it is not zero a resting window keeps a mesh so
+    // its content can pour downhill between drags.
+    var gravity = Point.zero
+    private var submittedMesh: [Vertex] = []
+    // Only the owner may move a window, so only it can move and warp together.
+    private var ownsWindow: Bool { expectedPID == getpid() }
+    // True while each submitted mesh also moves the window, so nothing else has to.
+    var placesWindow: Bool { ownsWindow && sky.canPlace && id != nil && mesh != nil && probe == nil }
     private var motionSubmitted = false
     private(set) var comparisonComplete = false
     var comparison: String {
@@ -90,9 +99,14 @@ final class Driver {
     }
     private var releaseChecked = false
     private(set) var passed = false
-    // True while a warp mesh is applied. Used to drop the window shadow, which
-    // the compositor otherwise recomputes on every mesh submission.
-    var warping: Bool { dirty }
+
+    // The point of the flat window under a screen position. Nil unless a warp
+    // is up, when the two can be far apart.
+    func source(at screen: Point) -> Point? {
+        guard dirty, probe == nil, let mesh else { return nil }
+        let p = mesh.source(at: screen)
+        return Point(min(mesh.extent.x, max(0, p.x)), min(mesh.extent.y, max(0, p.y)))
+    }
 
     init(_ name: String, _ sky: WindowBackend, automated: Bool, pid: Int32,
          debug: Bool = false, inspectRights: Bool = false, ownerControl: Bool = false,
@@ -190,11 +204,23 @@ final class Driver {
             debug.toggle()
             if debug { showMesh() } else { sendFeedback(.debug(nil)) }
         case let .press(origin, grab):
-            guard reset() else { return }
+            // Catch a sheet that is still wobbling instead of flattening it.
+            if var model = mesh, dirty, probe == nil, ownsWindow, model.extent == liveExtent {
+                generation += 1
+                pendingMove = nil
+                passive = false
+                model.regrab(at: grab, origin: origin)
+                mesh = model
+                // The window may have moved to meet the pointer. Send that move
+                // with its mesh now rather than leaving a frame between them.
+                guard submit(model.vertices, id, origin: origin) else { return }
+            } else {
+                guard reset() else { return }
+                mesh = Jelly(origin: origin, grab: grab, extent: liveExtent)
+            }
             motionSubmitted = false
             releaseChecked = false
             passed = false
-            mesh = Jelly(origin: origin, grab: grab, extent: currentExtent?() ?? extent)
             goal = origin
             time = ProcessInfo.processInfo.systemUptime
             update("Dragging  /  5 × 5 mesh")
@@ -219,7 +245,7 @@ final class Driver {
             ownerEdges = .inconclusive
             comparisonComplete = false
             passed = false
-            let model = Jelly(origin: origin, extent: extent)
+            let model = Jelly(origin: origin, extent: liveExtent)
             probe = model
             if inspectRights { report("controller window=\(id) \(sky.rights(id))") }
             baseline = hits(origin) == [true, true, false]
@@ -236,8 +262,8 @@ final class Driver {
             }
             later(automated ? 2 : 12) { $0.finishProbe(click: nil) }
         case let .click(local, global):
-            let d = local - extent / 2
-            let screen = global - extent / 2
+            let d = local - liveExtent / 2
+            let screen = global - liveExtent / 2
             report("click relative to original center: local=\(d) screen=\(screen)")
             guard probe != nil else { return }
             let distance = min(hypot(screen.x, screen.y), hypot(screen.x - Jelly.testShift, screen.y))
@@ -266,18 +292,23 @@ final class Driver {
         if let frame, contact != nil, mesh == nil {
             generation += 1
             passive = true
-            mesh = Jelly(origin: frame.origin)
+            mesh = Jelly(origin: frame.origin, extent: liveExtent)
             time = now - Jelly.dt
         }
         if passive, let frame { goal = frame.origin }
-        // Tilt mode: spin up a resting mesh and keep its origin on the window so
-        // gravity keeps deforming it between drags.
-        if ambient, mesh == nil, let o = currentOrigin?() {
-            mesh = Jelly(origin: o, extent: currentExtent?() ?? extent)
+        if gravity != .zero, mesh == nil, probe == nil, let o = liveOrigin {
+            generation += 1
+            passive = true
+            mesh = Jelly(origin: o, extent: liveExtent)
+            goal = o
             time = now - Jelly.dt
         }
-        if ambient, mesh?.pin == nil, let o = currentOrigin?() { goal = o }
         guard var model = mesh else { return }
+        // Nobody holds the window, so only a tile or a restore can move it.
+        if model.pin == nil, let o = liveOrigin {
+            goal = o
+            model.carry(to: o, extent: liveExtent)
+        }
         if touching != (contact != nil) {
             touching = contact != nil
             let motion = model.pin == nil ? "Settling…" : "Dragging  /  5 × 5 mesh"
@@ -301,10 +332,10 @@ final class Driver {
         let start = model.origin
         for n in 1...steps {
             model.step(to: start + (goal - start) * (Double(n) / Double(steps)),
-                       contact: contact, stepScale: stepScale)
+                       contact: contact, gravity: gravity, stepScale: stepScale)
         }
         mesh = model
-        if model.settled && contact == nil && !ambient {
+        if model.settled && contact == nil && gravity == .zero {
             let origin = goal
             let wasPassive = passive
             guard reset() else { return }
@@ -319,7 +350,19 @@ final class Driver {
                 driver.update(driver.releaseChecked ? "Released  /  Hit area normal" : "Release hit area unconfirmed")
             }
         } else {
-            _ = submit(model.vertices, id, origin: model.origin)
+            let vertices = model.vertices
+            // A held or tilted window comes to rest while its warp stays up.
+            // Leave WindowServer alone until something moves again.
+            if pendingMove == nil, !cooperative, dirty, !isVisibleChange(vertices) { return }
+            _ = submit(vertices, id, origin: model.origin)
+        }
+    }
+
+    private func isVisibleChange(_ vertices: [Vertex]) -> Bool {
+        guard vertices.count == submittedMesh.count else { return true }
+        return vertices.indices.contains { i in
+            let change: Vertex = vertices[i] - submittedMesh[i]
+            return max(change.max(), -change.min()) > 0.05
         }
     }
 
@@ -335,10 +378,13 @@ final class Driver {
             showMesh(vertices)
             return true
         }
-        let grid = pair != nil && probe == nil ? WarpGrid.refine(vertices) : vertices
-        let code = sky.apply(grid, to: id)
+        var grid = (ownsWindow || pair != nil) && probe == nil ? WarpGrid.refine(vertices) : vertices
+        if let margin { grid = WarpGrid.pad(grid, inset: margin.inset, outer: margin.outer) }
+        let placing = ownsWindow && probe == nil
+        let code = placing ? sky.place(grid, on: id, at: origin - (margin?.inset ?? .zero)) : sky.apply(grid, to: id)
+        submittedMesh = vertices
         if code == 0 { metrics?.submitted(vertices: grid.count, movedAt: movedAt) }
-        if !dirty || code != 0 { report("\(sky.method) submission status=\(code)") }
+        if !dirty || code != 0 { report("\(placing ? "Move + warp" : sky.method) submission status=\(code)") }
         dirty = true
         guard code == 0 else {
             reset()
@@ -347,6 +393,14 @@ final class Driver {
         }
         showMesh(vertices)
         return true
+    }
+
+    // Call this right after the window grows by a transparent margin. A warp that
+    // is up is sent again to match, so the content stays where it is.
+    func embed(inset: Point, content: Point, outer: Point) {
+        guard margin == nil, probe == nil else { return }
+        margin = (inset, content, outer)
+        if dirty, let id, let model = mesh { _ = submit(model.vertices, id, origin: model.origin) }
     }
 
     @discardableResult
@@ -395,9 +449,9 @@ final class Driver {
     // Sample the area the left edge vacates, the interior and the area the
     // right edge enters. Querying the frontmost window doesn't inject input.
     private func hits(_ origin: Point) -> [Bool] {
-        let half = Jelly.testShift / 2
-        let values = [half, extent.x / 2, extent.x + half].map { x in
-            sky.hit(id ?? 0, at: origin + Point(x, extent.y / 2))
+        let half = Jelly.testShift / 2, size = liveExtent
+        let values = [half, size.x / 2, size.x + half].map { x in
+            sky.hit(id ?? 0, at: origin + Point(x, size.y / 2))
         }
         report("hit left/center/right: \(values)")
         return values

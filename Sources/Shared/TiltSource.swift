@@ -2,39 +2,52 @@ import Foundation
 import IOKit
 import IOKit.hid
 
-// Reads the Mac's built-in accelerometer (AppleSPUHIDDevice, Apple vendor HID
-// page 0xFF00, usage 3) through raw IOKit HID and exposes a smoothed, calibrated
-// in-plane gravity vector for the jelly to pour toward. Opens unprivileged on
-// Apple Silicon; a no-op (gravity stays zero) on machines without the sensor.
+// Reads the Mac's built-in accelerometer and gyro (AppleSPUHIDDevice, Apple
+// vendor HID page 0xFF00) through raw IOKit HID and exposes a calibrated in-plane
+// gravity vector for the jelly to pour toward. Opens unprivileged on Apple
+// Silicon; a no-op (gravity stays zero) on machines without the sensors.
 final class TiltSource {
-    private(set) var available = false
+    private enum Usage: Int { case accelerometer = 3, gyro = 9 }
+
+    // One report stream. The callback gets a pointer to this, so it must live
+    // as long as the device it belongs to.
+    private final class Stream {
+        unowned let source: TiltSource
+        let usage: Usage
+        let device: IOHIDDevice   // must retain, or ARC tears down the callback
+        let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 4096)
+        var last: Double?
+        init(_ source: TiltSource, _ usage: Usage, _ device: IOHIDDevice) {
+            self.source = source; self.usage = usage; self.device = device
+        }
+        deinit { buffer.deallocate() }
+    }
+
     private let lock = NSLock()
-    private var raw = Point.zero          // latest gravity (g), low-passed: x=right, y=front
-    private var rawZ = -1.0
-    private var zero = Point.zero          // "level" calibration offset
-    private(set) var samples = 0           // input reports received (0 = callback never fired)
-    private let buf = UnsafeMutablePointer<UInt8>.allocate(capacity: 4096)
-    private var thread: Thread?
-    private var devices: [IOHIDDevice] = []   // must retain, or ARC tears down the callback
+    private var filter = GravityFilter()
+    private var zero: Point?               // "level", unknown until calibrated
+    private var streams: [Stream] = []
 
-    deinit { buf.deallocate() }
-
-    // In-plane gravity, calibrated to level and deadzoned. ~[-1, 1] per axis
-    // (≈ sin of the tilt). x = tilt right, y = tilt front/back.
+    // In-plane gravity relative to level, ~[-1, 1] per axis (≈ sin of the tilt).
+    // x = tilt right, y = tilt front/back. The deadzone is subtracted, not cut
+    // off, so crossing it does not make the content hop.
     var gravity: Point {
-        lock.lock(); defer { lock.unlock() }
-        let dz = 0.012
-        func d(_ v: Double) -> Double { abs(v) < dz ? 0 : v }
-        return Point(d(raw.x - zero.x), d(raw.y - zero.y))
+        lock.withLock {
+            guard let g = filter.gravity, let zero else { return .zero }
+            func d(_ v: Double) -> Double { v.magnitude < 0.012 ? 0 : v - (v < 0 ? -0.012 : 0.012) }
+            return Point(d(g.x - zero.x), d(g.y - zero.y))
+        }
     }
 
     // Capture the current resting orientation as "flat" (removes desk tilt + bias).
-    func calibrate() { lock.lock(); zero = raw; lock.unlock() }
+    func calibrate() {
+        lock.withLock { zero = filter.gravity.map { Point($0.x, $0.y) } ?? .zero }
+    }
 
     func start() {
         let t = Thread { [weak self] in self?.run() }
         t.name = "TiltSource"; t.stackSize = 1 << 19
-        thread = t; t.start()
+        t.start()
     }
 
     private func run() {
@@ -42,55 +55,67 @@ final class TiltSource {
         guard let it = services("AppleSPUHIDDevice") else { return }
         defer { IOObjectRelease(it) }
         var svc = IOIteratorNext(it)
-        var opened = 0
         while svc != 0 {
-            if regInt(svc, "PrimaryUsagePage") == 0xFF00, regInt(svc, "PrimaryUsage") == 3,
-               let dev = IOHIDDeviceCreate(kCFAllocatorDefault, svc) {
+            if let usage = usage(of: svc), let dev = IOHIDDeviceCreate(kCFAllocatorDefault, svc) {
                 let kr = IOHIDDeviceOpen(dev, IOOptionBits(kIOHIDOptionsTypeNone))
                 if kr == kIOReturnSuccess {
-                    let ctx = Unmanaged.passUnretained(self).toOpaque()
-                    IOHIDDeviceRegisterInputReportCallback(dev, buf, 4096, Self.onReport, ctx)
+                    let stream = Stream(self, usage, dev)
+                    streams.append(stream)
+                    IOHIDDeviceRegisterInputReportCallback(dev, stream.buffer, 4096, Self.onReport,
+                                                           Unmanaged.passUnretained(stream).toOpaque())
                     IOHIDDeviceScheduleWithRunLoop(dev, CFRunLoopGetCurrent(), CFRunLoopMode.defaultMode.rawValue)
-                    devices.append(dev)   // keep the device alive so reports keep arriving
-                    available = true; opened += 1
                 } else {
-                    fputs(String(format: "[tilt] accel open failed kr=0x%x\n", kr), stderr)
+                    fputs(String(format: "[tilt] %@ open failed kr=0x%x\n", "\(usage)", kr), stderr)
                 }
             }
             IOObjectRelease(svc); svc = IOIteratorNext(it)
         }
-        fputs("[tilt] accelerometer opened=\(opened) streaming=\(available)\n", stderr)
-        if available { CFRunLoopRun() }
+        fputs("[tilt] streaming \(streams.isEmpty ? "nothing" : streams.map { "\($0.usage)" }.joined(separator: " + "))\n", stderr)
+        if !streams.isEmpty { CFRunLoopRun() }
     }
 
-    // Turn the sensors on before reading (AppleSPUHIDDriver power/report props).
+    private func usage(of svc: io_service_t) -> Usage? {
+        regInt(svc, "PrimaryUsagePage") == 0xFF00 ? Usage(rawValue: regInt(svc, "PrimaryUsage")) : nil
+    }
+
+    // Turn on the two sensors we read (AppleSPUHIDDriver power/report props) and
+    // leave the lid and light sensors alone. 200 Hz is ample for a 120 Hz mesh.
     private func wake() {
         guard let it = services("AppleSPUHIDDriver") else { return }
         defer { IOObjectRelease(it) }
         var s = IOIteratorNext(it)
         while s != 0 {
-            setInt(s, "SensorPropertyReportingState", 1)
-            setInt(s, "SensorPropertyPowerState", 1)
-            setInt(s, "ReportInterval", 1000)
+            if usage(of: s) != nil {
+                setInt(s, "SensorPropertyReportingState", 1)
+                setInt(s, "SensorPropertyPowerState", 1)
+                setInt(s, "ReportInterval", 5000)
+            }
             IOObjectRelease(s); s = IOIteratorNext(it)
         }
     }
 
     private static let onReport: IOHIDReportCallback = { ctx, _, _, _, _, report, len in
         guard let ctx, len >= 18 else { return }
-        let me = Unmanaged<TiltSource>.fromOpaque(ctx).takeUnretainedValue()
-        func i32(_ o: Int) -> Int32 {
-            Int32(bitPattern: UInt32(report[o]) | UInt32(report[o + 1]) << 8
-                  | UInt32(report[o + 2]) << 16 | UInt32(report[o + 3]) << 24)
+        let stream = Unmanaged<Stream>.fromOpaque(ctx).takeUnretainedValue()
+        // 16.16 fixed point: g for the accelerometer, degrees per second for the gyro.
+        func value(_ o: Int) -> Double {
+            Double(Int32(bitPattern: UInt32(report[o]) | UInt32(report[o + 1]) << 8
+                         | UInt32(report[o + 2]) << 16 | UInt32(report[o + 3]) << 24)) / 65536
         }
-        let g = 65536.0
-        let x = Double(i32(6)) / g, y = Double(i32(10)) / g, z = Double(i32(14)) / g
-        me.lock.lock()
-        me.samples += 1
-        me.raw.x = me.raw.x * 0.85 + x * 0.15   // low-pass to kill sensor noise
-        me.raw.y = me.raw.y * 0.85 + y * 0.15
-        me.rawZ = me.rawZ * 0.85 + z * 0.15
-        me.lock.unlock()
+        let axes = SIMD3(value(6), value(10), value(14))
+        let now = ProcessInfo.processInfo.systemUptime
+        let dt = now - (stream.last ?? now)
+        stream.last = now
+        let me = stream.source
+        let lostGyro = me.lock.withLock {
+            let trusted = me.filter.gyroTrusted
+            switch stream.usage {
+            case .accelerometer: me.filter.correct(axes, dt: dt)
+            case .gyro: me.filter.rotate(axes * .pi / 180, dt: dt)
+            }
+            return trusted && !me.filter.gyroTrusted
+        }
+        if lostGyro { fputs("[tilt] gyro disagrees with the accelerometer. Using the accelerometer alone.\n", stderr) }
     }
 
     private func services(_ cls: String) -> io_iterator_t? {

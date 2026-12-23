@@ -59,11 +59,10 @@ final class Lab: NSObject, NSApplicationDelegate {
                 guard let f = window?.frame else { return Jelly.size }
                 return Point(Double(f.width), Double(f.height))
             }
+            local.currentOrigin = { [weak window] in window?.topLeft ?? .zero }
             if ProcessInfo.processInfo.environment["TILT"] != nil {
                 let source = TiltSource(); source.start()
                 window.tilt = source
-                local.ambient = true
-                local.currentOrigin = { [weak window] in window?.topLeft ?? .zero }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { source.calibrate() }
             }
             timer = local.startWatchdog()

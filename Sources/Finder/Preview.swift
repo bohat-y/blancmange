@@ -2,7 +2,7 @@ import AppKit
 import AVFoundation
 
 // The preview is the only window the driver ever receives. Its video layer
-// consumes the selected stream independently of the 120 Hz physics clock.
+// consumes the selected stream independently of the display-driven physics.
 final class FinderPreview: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
@@ -11,7 +11,9 @@ final class FinderPreview: NSWindow {
     private let video = AVSampleBufferDisplayLayer()
     private let label = NSTextField(labelWithString: "")
     private let meter = WindowMetrics()
-    private var physics: Timer?
+    private var physics: CADisplayLink?
+    private var previousTarget: Double?
+    private var pendingDrag: Double?
     private var readings: Timer?
     private var grab: Point?
     private var stats = false
@@ -61,10 +63,28 @@ final class FinderPreview: NSWindow {
         makeKeyAndOrderFront(nil)
         driver.metrics = meter
         announce()
-        physics = Driver.startClock([driver])
+        let clock = view.displayLink(target: self, selector: #selector(refresh(_:)))
+        clock.add(to: .main, forMode: .common)
+        physics = clock
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.report() }
         RunLoop.main.add(timer, forMode: .common)
         readings = timer
+    }
+
+    // Move, solve and warp once per display frame, like the paired windows.
+    @objc private func refresh(_ clock: CADisplayLink) {
+        let elapsed = clock.targetTimestamp - (previousTarget ?? clock.timestamp)
+        previousTarget = clock.targetTimestamp
+        followPointer()
+        driver.refresh(now: clock.targetTimestamp, elapsed: elapsed)
+    }
+
+    private func followPointer() {
+        guard let grab else { return }
+        let p = mouse - grab
+        setFrameTopLeftPoint(NSPoint(x: p.x, y: primaryTop - p.y))
+        driver.handle(.move(origin, movedAt: pendingDrag))
+        pendingDrag = nil
     }
 
     private func announce() {
@@ -115,15 +135,15 @@ final class FinderPreview: NSWindow {
         case .leftMouseDown:
             makeKeyAndOrderFront(nil)
             announce()
+            if let content = driver.source(at: mouse) {
+                let start = mouse - content
+                setFrameTopLeftPoint(NSPoint(x: start.x, y: primaryTop - start.y))
+            }
             let pin = mouse - origin
             grab = pin
             driver.handle(.press(origin, pin))
         case .leftMouseDragged:
-            guard let grab else { return }
-            let start = ProcessInfo.processInfo.systemUptime
-            let p = mouse - grab
-            setFrameTopLeftPoint(NSPoint(x: p.x, y: primaryTop - p.y))
-            driver.handle(.move(origin, movedAt: start))
+            if grab != nil { pendingDrag = ProcessInfo.processInfo.systemUptime }
         case .leftMouseUp:
             releasePin()
         case .keyDown:
@@ -137,7 +157,10 @@ final class FinderPreview: NSWindow {
     }
 
     private func releasePin() {
-        if grab != nil { grab = nil; driver.handle(.release) }
+        guard grab != nil else { return }
+        followPointer()
+        grab = nil
+        driver.handle(.release)
     }
 
     override func resignKey() {

@@ -58,6 +58,20 @@ No window permissions are granted or transferred. This approach requires the oth
 
 The existing solver and native warp are useful for surfaces Jelly Lab owns. For other applications, [macompiz's system-wide wobble notes](https://github.com/meneerkrabs/macompiz#system-wide-wobble-no-sip--experimental) describe a live window capture animated in a separate overlay. [Kinetiq's setup](https://github.com/Invernomut0/Kinetiq#readme) also calls out window capture and Accessibility for window movement. Neither is evidence that an ordinary controller can warp a different app's live surface through these two calls.
 
+## Moving and warping together
+
+These hit tests on macOS 15.8.3 used a window owned by the test process.
+
+| Sequence | Hit area afterwards |
+| --- | --- |
+| Warp, then `setFrameTopLeftPoint` by 100 points | Shifted by 100 points once AppKit sent the move. The mesh travels with the window. |
+| `setFrameTopLeftPoint` by 40 points, then a direct warp for the new position | Correct until AppKit sent the move, then 40 points too far. Repeated on every step. |
+| `setFrameTopLeftPoint`, then one transaction with the move and the warp | Correct before and after AppKit's own move. |
+
+A transaction move alone leaves `NSWindow.frame` at its old value, so the app still tells AppKit about every move. Committing with flag 0 took a median of 0.03 ms and flag 1 took 0.11 ms with a 95th percentile of 3.5 ms. The drag path uses flag 0.
+
+The compositor draws each mesh cell separately. Neighboring cells only line up while they stay close to parallelograms, so a strongly bent 5 × 5 grid shows tears. In one test at 120 submissions per second, WindowServer used about 42 percent of a core with a 17 × 17 grid, 81 with 33 × 33 and 110 with 65 × 65. Idle was about 33.
+
 ## Can Finder and Safari participate?
 
 With SIP enabled on 15.8.3, I found no interface in the installed scripting dictionaries or documented extension APIs that lets Jelly Lab supply a mesh to either app or ask it to delegate presentation. These were read-only interface checks. The measured warp and hit tests above used Jelly Target, not Finder or Safari.

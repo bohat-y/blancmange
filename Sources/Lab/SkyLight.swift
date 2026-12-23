@@ -7,15 +7,14 @@ protocol WindowBackend {
     func apply(_ mesh: [Vertex], to id: UInt32) -> Int32
     func clear(_ id: UInt32) -> Int32
     func rights(_ id: UInt32) -> String
-    // Bracket a frame move and its warp into one WindowServer update so the
-    // window is never flushed moved-but-unwarped (which reads as a flicker).
-    func beginUpdate()
-    func endUpdate()
+    // Move a window this process owns and warp it in one WindowServer update.
+    var canPlace: Bool { get }
+    func place(_ mesh: [Vertex], on id: UInt32, at origin: Point) -> Int32
 }
 
 extension WindowBackend {
-    func beginUpdate() {}
-    func endUpdate() {}
+    var canPlace: Bool { false }
+    func place(_ mesh: [Vertex], on id: UInt32, at origin: Point) -> Int32 { apply(mesh, to: id) }
 }
 
 // Read-only diagnostic. Keep the three returned masks separate. Only the
@@ -52,9 +51,11 @@ struct WarpTransaction {
     typealias Encode = @convention(c)
         (UnsafeMutableRawPointer, UInt32, Int32, Int32, UnsafeRawPointer?) -> Void
     typealias Commit = @convention(c) (UnsafeMutableRawPointer, UInt32) -> Void
+    typealias Move = @convention(c) (UnsafeMutableRawPointer, UInt32, CGPoint) -> Void
     let create: Create
     let encode: Encode
     let commit: Commit
+    var move: Move?
 
     static func load(_ library: UnsafeMutableRawPointer) -> Self? {
         guard let create = dlsym(library, "SLSTransactionCreate"),
@@ -62,7 +63,10 @@ struct WarpTransaction {
               let commit = dlsym(library, "SLSTransactionCommit") else { return nil }
         return Self(create: unsafeBitCast(create, to: Create.self),
                     encode: unsafeBitCast(encode, to: Encode.self),
-                    commit: unsafeBitCast(commit, to: Commit.self))
+                    commit: unsafeBitCast(commit, to: Commit.self),
+                    move: dlsym(library, "SLSTransactionMoveWindowWithGroup").map {
+                        unsafeBitCast($0, to: Move.self)
+                    })
     }
 
     func submit(_ connection: UInt32, _ id: UInt32, _ side: Int32,
@@ -73,18 +77,31 @@ struct WarpTransaction {
         commit(tx, 1)
         return true
     }
+
+    // WindowServer carries a mesh along when its window moves, and AppKit sends
+    // its own move at the end of the run loop turn. A warp for the new position
+    // sent before that lands one whole move too far. Move first, inside the same
+    // transaction. AppKit's later request then finds the window already there.
+    // Commit without waiting for a reply, since this runs on every frame.
+    func place(_ connection: UInt32, _ id: UInt32, _ side: Int32,
+               _ bytes: UnsafeRawPointer?, at origin: Point) -> Bool {
+        guard let move, let tx = create(connection) else { return false }
+        defer { Unmanaged<CFTypeRef>.fromOpaque(tx).release() }
+        move(tx, id, CGPoint(x: origin.x, y: origin.y))
+        encode(tx, id, side, side, bytes)
+        commit(tx, 0)
+        return true
+    }
 }
 
 struct SkyLight: WindowBackend {
     private typealias MainConnection = @convention(c) () -> UInt32
     private typealias SetWarp = @convention(c)
         (UInt32, UInt32, Int32, Int32, UnsafeRawPointer?) -> Int32
-    private typealias Fence = @convention(c) (UInt32) -> Int32
     private let connection: UInt32
     private let setWarp: SetWarp
-    private let fenceBegin: Fence?
-    private let fenceEnd: Fence?
     private let transaction: WarpTransaction?
+    private let placement: WarpTransaction?
     private let diagnostic: WindowRights?
     var method: String { transaction == nil ? "SLSSetWindowWarp" : "SLSTransactionSetWindowWarp" }
 
@@ -96,16 +113,18 @@ struct SkyLight: WindowBackend {
         connection = unsafeBitCast(main, to: MainConnection.self)()
         diagnostic = inspectRights ? WindowRights.load(library) : nil
         setWarp = unsafeBitCast(warp, to: SetWarp.self)
-        fenceBegin = dlsym(library, "SLSDisableUpdate").map { unsafeBitCast($0, to: Fence.self) }
-        fenceEnd = dlsym(library, "SLSReenableUpdate").map { unsafeBitCast($0, to: Fence.self) }
+        let tx = WarpTransaction.load(library)
+        placement = tx?.move == nil ? nil : tx
         if useTransaction {
-            guard let tx = WarpTransaction.load(library) else { return nil }
+            guard let tx else { return nil }
             transaction = tx
         } else {
             transaction = nil
         }
         guard connection != 0, MemoryLayout<Vertex>.stride == 16 else { return nil }
     }
+
+    var canPlace: Bool { placement != nil }
 
     func rights(_ id: UInt32) -> String {
         diagnostic?.describe(connection: connection, window: id) ?? "unavailable"
@@ -125,17 +144,23 @@ struct SkyLight: WindowBackend {
     }
 
     func apply(_ mesh: [Vertex], to id: UInt32) -> Int32 {
-        let n = Int32(mesh.count == WarpGrid.side * WarpGrid.side ? WarpGrid.side : Jelly.side)
-        precondition(mesh.count == Int(n * n))
+        let n = side(of: mesh)
         return mesh.withUnsafeBytes { send(id, n, $0.baseAddress) }
     }
 
-    func clear(_ id: UInt32) -> Int32 { send(id, 0, nil) }
+    func place(_ mesh: [Vertex], on id: UInt32, at origin: Point) -> Int32 {
+        guard let placement else { return apply(mesh, to: id) }
+        let n = side(of: mesh)
+        return mesh.withUnsafeBytes { placement.place(connection, id, n, $0.baseAddress, at: origin) } ? 0 : -1
+    }
 
-    // SLSDisableUpdate holds this connection's window updates until the matching
-    // SLSReenableUpdate, so a move and the warp that follows it flush together.
-    func beginUpdate() { _ = fenceBegin?(connection) }
-    func endUpdate() { _ = fenceEnd?(connection) }
+    private func side(of mesh: [Vertex]) -> Int32 {
+        let n = mesh.count == WarpGrid.side * WarpGrid.side ? WarpGrid.side : Jelly.side
+        precondition(mesh.count == n * n)
+        return Int32(n)
+    }
+
+    func clear(_ id: UInt32) -> Int32 { send(id, 0, nil) }
 
     private func send(_ id: UInt32, _ side: Int32, _ bytes: UnsafeRawPointer?) -> Int32 {
         if let transaction {
