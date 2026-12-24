@@ -106,9 +106,9 @@ final class DemoWindow: NSWindow {
     // The pointer in flat window coordinates, undoing the warp while one is up.
     private var pointerInContent: Point { frameDriver?.source(at: mouse) ?? mouse - topLeft }
 
-    init(peer: Bool, emit: @escaping (Input) -> Void) {
+    init(peer: Bool, on display: NSScreen, emit: @escaping (Input) -> Void) {
         self.emit = emit
-        let screen = NSScreen.screens[0].visibleFrame
+        let screen = display.visibleFrame
         let size = NSSize(width: Jelly.size.x, height: Jelly.size.y)
         let x = screen.midX + (peer ? 12 : -size.width - 76)
         let rect = NSRect(x: x.rounded(), y: (screen.midY - size.height / 2).rounded(),

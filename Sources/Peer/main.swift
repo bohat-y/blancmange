@@ -21,7 +21,7 @@ final class Target: NSObject, NSApplicationDelegate {
                 self?.window.display($0)
             }
             driver = local
-            window = DemoWindow(peer: true, emit: local.handle)
+            window = DemoWindow(peer: true, on: .launch(), emit: local.handle)
             local.metrics = window.panel.metrics
             window.frameDriver = local
             window.trackpad = Trackpad()
@@ -37,7 +37,7 @@ final class Target: NSObject, NSApplicationDelegate {
             }
             timer = local.startWatchdog()
         } else {
-            window = DemoWindow(peer: true) { send($0, to: .standardOutput) }
+            window = DemoWindow(peer: true, on: .launch()) { send($0, to: .standardOutput) }
         }
         if investigate || mode == .relay {
             guard let sky = SkyLight(useTransaction: transaction, inspectRights: investigate),

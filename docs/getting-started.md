@@ -6,7 +6,7 @@ You need an Apple silicon Mac and Xcode with its Metal compiler. Run everything 
 make run
 ```
 
-This builds and signs both apps in `.build/`, then opens the two windows. No permissions or SIP changes are needed.
+This builds and signs both apps in `.build/`, then opens the two windows on the display your terminal is on. No permissions or SIP changes are needed.
 
 ## Things to try
 

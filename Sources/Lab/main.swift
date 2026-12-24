@@ -23,7 +23,8 @@ final class Lab: NSObject, NSApplicationDelegate {
         print("White window mode: \(mode.rawValue)")
         local = Driver("local", sky, automated: automated, pid: getpid(), debug: debug,
                        inspectRights: investigate) { self.window.display($0) }
-        window = DemoWindow(peer: false, emit: local.handle)
+        let screen = NSScreen.launch()
+        window = DemoWindow(peer: false, on: screen, emit: local.handle)
         local.metrics = window.panel.metrics
         window.announce()
         let events = Pipe()
@@ -40,6 +41,7 @@ final class Lab: NSObject, NSApplicationDelegate {
             ["--probe", "--transaction", "--investigate", "--demo", "--debug", "--cpu", "--pacing"].contains($0)
         }
         args.append("--" + mode.rawValue)
+        if let id = screen.displayID { args += ["--display", String(id)] }
         child.arguments = args
         child.standardInput = feedback
         do {
