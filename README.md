@@ -6,6 +6,7 @@ The black window and the white one belong to two separate apps. Drag them, squas
 
 - **Compositor.** Each app bends its own window through the private SkyLight framework, sending the move and the mesh together on every frame. [Notes](docs/compositor.md)
 - **Metal.** One shader draws the cloth in the windows and another burns them like paper. [Notes](docs/metal.md)
+- **Motion sensors.** The windows feel the laptop move. Tilt a MacBook and they sag toward the low side, driven by its built-in accelerometer and gyro. Start it with `TILT=1 make run`. [Notes](docs/getting-started.md#tilt)
 
 ## Run it
 
