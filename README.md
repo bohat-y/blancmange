@@ -2,6 +2,8 @@
 
 Two macOS windows that wobble like jelly. An experiment with the macOS compositor and Metal.
 
+![The two windows being dragged, twisted, pushed together and snapped to the screen edges](docs/demo.webp)
+
 The black window and the white one belong to two separate apps. Drag them, squash them together, twist them with two fingers, or close one and watch it burn.
 
 - **Compositor.** Each app bends its own window through the private SkyLight framework, sending the move and the mesh together on every frame. [Notes](docs/compositor.md)
